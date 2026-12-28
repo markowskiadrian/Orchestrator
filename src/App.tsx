@@ -203,15 +203,6 @@ export function App() {
               />
             )}
 
-            {view === "overview" &&
-              state.settings.usageAnalyticsEnabled &&
-              (state.settings.showCostEstimate || state.settings.showActivityHeatmap) && (
-                <UsageAnalyticsCard
-                  state={state}
-                  onRefresh={() => void window.orchestrator.refreshUsageAnalytics()}
-                />
-              )}
-
             {showCodex && (
               <section className="section">
                 <div className="section-bar">
@@ -536,6 +527,15 @@ export function App() {
                 )}
               </section>
             )}
+
+            {view === "overview" &&
+              state.settings.usageAnalyticsEnabled &&
+              (state.settings.showCostEstimate || state.settings.showActivityHeatmap) && (
+                <UsageAnalyticsCard
+                  state={state}
+                  onRefresh={() => void window.orchestrator.refreshUsageAnalytics()}
+                />
+              )}
 
             {view === "settings" && (
               <SettingsView

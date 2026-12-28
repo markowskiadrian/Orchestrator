@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -167,19 +168,77 @@ describe("usage-analytics", () => {
       const snap = scanLocalUsageAnalytics({
         codexDirs: [codexDir],
         claudeDirs: [claudeDir],
+        sqlitePaths: [],
         nowMs,
         useCache: false
       });
 
       expect(snap.status).toBe("ok");
-      expect(snap.heatmap84d).toHaveLength(84);
+      expect(snap.heatmap90d).toHaveLength(90);
       expect(snap.todayTokens).toBe(210_000);
       expect(snap.last7dTokens).toBe(315_000);
       expect(snap.last30dTokens).toBe(425_000);
       expect(snap.currentStreakDays).toBe(2);
       expect(snap.activeDays90d).toBe(3);
-      expect(snap.cacheHitRatePct).toBe(63);
+      expect(snap.cacheHitRate30dPct).toBe(63);
+      expect(snap.models7d).toHaveLength(1);
       expect(snap.models30d).toHaveLength(2);
+      expect(snap.models90d).toHaveLength(2);
+      expect(snap.distinctAccounts).toBe(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("merges multi-account SQLite historical threads without double-counting JSONL rollouts", () => {
+    clearUsageAnalyticsCache();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orch-analytics-sql-"));
+    const codexDir = path.join(tmp, "codex");
+    const dbPath = path.join(tmp, "state_5.sqlite");
+    fs.mkdirSync(codexDir, { recursive: true });
+
+    const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
+    const todaySec = Math.floor((nowMs - 3_600_000) / 1000);
+    const old45dSec = Math.floor((nowMs - 45 * 86_400_000) / 1000);
+    const rolloutLive = path.join(codexDir, "live.jsonl");
+    const rolloutPruned = path.join(codexDir, "pruned.jsonl");
+
+    try {
+      fs.writeFileSync(
+        rolloutLive,
+        JSON.stringify({
+          timestamp: new Date(todaySec * 1000).toISOString(),
+          type: "token_usage_record",
+          payload: {
+            response_id: "live-1",
+            model: "gpt-6.3-astra",
+            usage: { input_tokens: 100_000, cached_input_tokens: 80_000, output_tokens: 5_000, total_tokens: 105_000 }
+          }
+        })
+      );
+
+      execFileSync("sqlite3", [
+        dbPath,
+        [
+          "CREATE TABLE threads (rollout_path TEXT, created_at INTEGER, updated_at INTEGER, tokens_used INTEGER, model TEXT, creator_user_id TEXT);",
+          `INSERT INTO threads VALUES ('${rolloutLive}', ${todaySec}, ${todaySec}, 105000, 'gpt-6.3-astra', 'user-a');`,
+          `INSERT INTO threads VALUES ('${rolloutPruned}', ${old45dSec}, ${old45dSec}, 500000, 'gpt-6.1-sol', 'user-b');`
+        ].join(" ")
+      ]);
+
+      const snap = scanLocalUsageAnalytics({
+        codexDirs: [codexDir],
+        claudeDirs: [],
+        sqlitePaths: [dbPath],
+        nowMs,
+        useCache: false
+      });
+
+      expect(snap.distinctAccounts).toBe(2);
+      expect(snap.last7dTokens).toBe(105_000);
+      expect(snap.last90dTokens).toBe(605_000);
+      expect(snap.models7d.map((m) => m.model)).toEqual(["gpt-6.3-astra"]);
+      expect(snap.models90d.map((m) => m.model).sort()).toEqual(["gpt-6.1-sol", "gpt-6.3-astra"]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

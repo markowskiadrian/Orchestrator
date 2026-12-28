@@ -92,6 +92,7 @@ const en = {
   analytics: {
     title: "Local usage & activity",
     localOnly: "Local logs",
+    accountsCount: (n: number) => `${n} ${n === 1 ? "account" : "accounts"}`,
     estCost: "Est. API value",
     today: "Today",
     tokens: "Tokens",
@@ -99,15 +100,16 @@ const en = {
     streak: "Streak",
     activeDays: "active days (90d)",
     topModel: "Top model",
-    ofSpend: "of 30d est.",
+    ofSpend: (r: string) => `of ${r} est.`,
     turns: "turns",
-    weeks12: "Last 12 weeks",
+    days7: "Last 7 days",
+    days30: "Last 30 days",
+    days90: "Last 90 days",
     less: "Less",
     more: "More",
-    heatmapLabel: "12-week CLI usage activity heatmap",
     scanning: "Scanning local CLI token logs...",
     empty: "No local Codex or Claude token logs found in the last 90 days.",
-    privacyNote: "Estimated from local CLI token counters only - no prompts or project files are read."
+    privacyNote: "Aggregated across all local accounts from token counters and SQLite totals - no prompts or project files are read."
   },
   widget: {
     fullReady: "Full ready",
@@ -323,6 +325,13 @@ const pl: typeof en = {
   analytics: {
     title: "Lokalna aktywność i koszt",
     localOnly: "Lokalne logi",
+    accountsCount: (n: number) => {
+      if (n === 1) return "1 konto";
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} konta`;
+      return `${n} kont`;
+    },
     estCost: "Szac. koszt API",
     today: "Dziś",
     tokens: "Tokeny",
@@ -330,15 +339,16 @@ const pl: typeof en = {
     streak: "Seria",
     activeDays: "aktywnych dni (90d)",
     topModel: "Główny model",
-    ofSpend: "udziału (30d)",
+    ofSpend: (r: string) => `udziału (${r})`,
     turns: "zapytań",
-    weeks12: "Ostatnie 12 tygodni",
+    days7: "Ostatnie 7 dni",
+    days30: "Ostatnie 30 dni",
+    days90: "Ostatnie 90 dni",
     less: "Mniej",
     more: "Więcej",
-    heatmapLabel: "Mapa aktywności CLI z ostatnich 12 tygodni",
     scanning: "Skanuję lokalne liczniki tokenów...",
     empty: "Brak lokalnych logów tokenów Codex lub Claude z ostatnich 90 dni.",
-    privacyNote: "Szacowane wyłącznie z lokalnych liczników tokenów CLI - bez czytania promptów ani projektów."
+    privacyNote: "Sumowane ze wszystkich lokalnych kont na podstawie liczników tokenów i SQLite - bez czytania promptów ani projektów."
   },
   widget: {
     fullReady: "Pełny limit",

@@ -62,18 +62,32 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
     .map((p) => p[0]?.toUpperCase() ?? "")
     .join("") || "U";
 
+  const codexPrimarySamples = state.accounts
+    .filter((a) => Boolean(a.rawAuthJson) && a.cachedUsage?.primaryWindow)
+    .map((a) => Math.round(remainingPct(a.cachedUsage!.primaryWindow!.usedPercent)));
+  const codexAvgPct = codexPrimarySamples.length > 0
+    ? Math.round(codexPrimarySamples.reduce((s, v) => s + v, 0) / codexPrimarySamples.length)
+    : null;
   const activeCodex = state.accounts.find((a) => a.id === state.activeAccountId) ?? null;
   const activeCodexPct = activeCodex?.cachedUsage?.primaryWindow
     ? Math.round(remainingPct(activeCodex.cachedUsage.primaryWindow.usedPercent))
     : null;
 
-  const activeClaude = state.claudeAccounts.find((a) => a.id === state.activeClaudeAccountId) ?? null;
-  const activeClaudePct = activeClaude?.cachedUsage?.primaryWindow
-    ? Math.round(remainingPct(activeClaude.cachedUsage.primaryWindow.usedPercent))
+  const claudePrimarySamples = state.claudeAccounts
+    .filter((a) => Boolean(a.rawCredentialsJson) && a.cachedUsage?.primaryWindow)
+    .map((a) => Math.round(remainingPct(a.cachedUsage!.primaryWindow!.usedPercent)));
+  const claudeAvgPct = claudePrimarySamples.length > 0
+    ? Math.round(claudePrimarySamples.reduce((s, v) => s + v, 0) / claudePrimarySamples.length)
     : null;
 
-  const agGemini5h = state.antigravity.status === "connected"
-    ? state.antigravity.groups.find((g) => g.name === "Gemini")?.buckets.find((b) => b.window === "5h")?.remainingPercent ?? null
+  const agPrimarySamples = state.antigravity.status === "connected"
+    ? state.antigravity.groups
+        .map((g) => g.buckets.find((b) => b.window === "5h")?.remainingPercent ?? null)
+        .filter((v): v is number => v !== null)
+        .map((v) => Math.round(v))
+    : [];
+  const agAvgPct = agPrimarySamples.length > 0
+    ? Math.round(agPrimarySamples.reduce((s, v) => s + v, 0) / agPrimarySamples.length)
     : null;
 
   const samples: number[] = [];
@@ -174,21 +188,34 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
 
       <div className="provider-pills">
         {state.accounts.length > 0 && (
-          <span className="provider-pill tabular">
+          <span
+            className="provider-pill tabular"
+            title={
+              codexPrimarySamples.length > 0
+                ? `Codex avg ${codexAvgPct}% (${codexPrimarySamples.length})${activeCodexPct !== null ? ` · active ${activeCodexPct}%` : ""}`
+                : undefined
+            }
+          >
             Codex
-            <strong>{activeCodexPct !== null ? `${activeCodexPct}%` : "-"}</strong>
+            <strong>{codexAvgPct !== null ? `${codexAvgPct}%` : "-"}</strong>
           </span>
         )}
         {state.claudeAccounts.length > 0 && (
-          <span className="provider-pill tabular">
+          <span
+            className="provider-pill tabular"
+            title={claudePrimarySamples.length > 0 ? `Claude avg ${claudeAvgPct}% (${claudePrimarySamples.length})` : undefined}
+          >
             Claude
-            <strong>{activeClaudePct !== null ? `${activeClaudePct}%` : "-"}</strong>
+            <strong>{claudeAvgPct !== null ? `${claudeAvgPct}%` : "-"}</strong>
           </span>
         )}
         {state.antigravity.status === "connected" && (
-          <span className="provider-pill tabular">
+          <span
+            className="provider-pill tabular"
+            title={agPrimarySamples.length > 0 ? `Antigravity avg ${agAvgPct}% (${agPrimarySamples.length})` : undefined}
+          >
             Antigravity
-            <strong>{agGemini5h !== null ? `${Math.round(agGemini5h)}%` : "-"}</strong>
+            <strong>{agAvgPct !== null ? `${agAvgPct}%` : "-"}</strong>
           </span>
         )}
       </div>

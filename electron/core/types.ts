@@ -181,6 +181,7 @@ export interface UsageAnalyticsSnapshot {
   status: "idle" | "ok" | "disabled" | "error";
   scannedAt: string | null;
   errorMessage: string | null;
+  distinctAccounts: number;
   todayUsd: number;
   last7dUsd: number;
   last30dUsd: number;
@@ -189,12 +190,16 @@ export interface UsageAnalyticsSnapshot {
   last7dTokens: number;
   last30dTokens: number;
   last90dTokens: number;
-  cacheHitRatePct: number;
+  cacheHitRate7dPct: number;
+  cacheHitRate30dPct: number;
+  cacheHitRate90dPct: number;
   activeDays90d: number;
   currentStreakDays: number;
   totalCalls30d: number;
+  models7d: ModelUsageBreakdown[];
   models30d: ModelUsageBreakdown[];
-  heatmap84d: DailyActivityPoint[];
+  models90d: ModelUsageBreakdown[];
+  heatmap90d: DailyActivityPoint[];
 }
 
 export interface AppSettings {

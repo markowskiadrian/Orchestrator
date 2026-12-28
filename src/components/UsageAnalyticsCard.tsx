@@ -31,6 +31,16 @@ function formatTokensCompact(count: number): string {
   return `${count}`;
 }
 
+function shortDayLabel(isoDate: string, lang: "en" | "pl"): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate.slice(5);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString(lang === "pl" ? "pl-PL" : "en-US", {
+    weekday: "short",
+    day: "numeric"
+  });
+}
+
 export function UsageAnalyticsCard({ state, onRefresh }: Props) {
   const { usageAnalytics, isRefreshingAnalytics, settings } = state;
   const t = getStrings(settings.language);
@@ -50,12 +60,40 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
         ? usageAnalytics.last90dTokens
         : usageAnalytics.last30dTokens;
 
-  const totalModelUsd = usageAnalytics.models30d.reduce((sum, m) => sum + m.estimatedUsd, 0);
-  const topModel = usageAnalytics.models30d[0] ?? null;
+  const rangeCachePct =
+    range === "7d"
+      ? usageAnalytics.cacheHitRate7dPct
+      : range === "90d"
+        ? usageAnalytics.cacheHitRate90dPct
+        : usageAnalytics.cacheHitRate30dPct;
+
+  const rangeModels =
+    range === "7d"
+      ? usageAnalytics.models7d
+      : range === "90d"
+        ? usageAnalytics.models90d
+        : usageAnalytics.models30d;
+
+  const sliceDays = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  const heatmapSlice = usageAnalytics.heatmap90d.slice(-sliceDays);
+
+  const rangeCaption =
+    range === "7d"
+      ? t.analytics.days7
+      : range === "90d"
+        ? t.analytics.days90
+        : t.analytics.days30;
+
+  const totalModelUsd = rangeModels.reduce((sum, m) => sum + m.estimatedUsd, 0);
+  const topModel = rangeModels[0] ?? null;
   const topModelShare =
     topModel && totalModelUsd > 0 ? Math.round((topModel.estimatedUsd / totalModelUsd) * 100) : null;
 
-  const hasData = usageAnalytics.status === "ok" && (usageAnalytics.last90dTokens > 0 || usageAnalytics.heatmap84d.length > 0);
+  const hasData = usageAnalytics.status === "ok" && (usageAnalytics.last90dTokens > 0 || usageAnalytics.heatmap90d.length > 0);
+  const accountPill =
+    usageAnalytics.distinctAccounts > 0
+      ? t.analytics.accountsCount(usageAnalytics.distinctAccounts)
+      : t.analytics.localOnly;
 
   return (
     <section className="analytics-card">
@@ -63,7 +101,7 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
         <div className="analytics-card__title">
           <strong>{t.analytics.title}</strong>
           {usageAnalytics.status === "ok" && (
-            <span className="pill">{t.analytics.localOnly}</span>
+            <span className="pill">{accountPill}</span>
           )}
         </div>
 
@@ -115,7 +153,7 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
             <div className="analytics-kpi">
               <span>{t.analytics.tokens} ({range})</span>
               <strong>{formatTokensCompact(rangeTokens)}</strong>
-              <small>{usageAnalytics.cacheHitRatePct}% {t.analytics.cached}</small>
+              <small>{rangeCachePct}% {t.analytics.cached}</small>
             </div>
 
             <div className="analytics-kpi">
@@ -127,20 +165,38 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
             <div className="analytics-kpi">
               <span>{t.analytics.topModel}</span>
               <strong title={topModel?.model ?? "-"}>{topModel?.model ?? "-"}</strong>
-              <small>{topModelShare !== null ? `${topModelShare}% ${t.analytics.ofSpend}` : "-"}</small>
+              <small>{topModelShare !== null ? `${topModelShare}% ${t.analytics.ofSpend(range)}` : "-"}</small>
             </div>
           </div>
 
-          {settings.showActivityHeatmap && usageAnalytics.heatmap84d.length > 0 && (
+          {settings.showActivityHeatmap && heatmapSlice.length > 0 && (
             <div className="heatmap-block">
-              <div className="heatmap-grid" role="img" aria-label={t.analytics.heatmapLabel}>
-                {usageAnalytics.heatmap84d.map((day) => {
+              <div
+                className={`heatmap-grid heatmap-grid--${range}`}
+                role="img"
+                aria-label={rangeCaption}
+              >
+                {heatmapSlice.map((day) => {
                   const titleParts = [
                     day.date,
                     `${formatTokensCompact(day.totalTokens)} tok`,
                     settings.showCostEstimate ? `~${formatUsd(day.estimatedUsd)}` : null,
                     `${day.calls} ${t.analytics.turns}`
                   ].filter(Boolean);
+
+                  if (range === "7d") {
+                    return (
+                      <div
+                        key={day.date}
+                        className={`heatmap-day heatmap-cell--l${day.level}`}
+                        title={titleParts.join(" · ")}
+                      >
+                        <span className="heatmap-day__label">{shortDayLabel(day.date, settings.language)}</span>
+                        <strong className="tabular">{day.totalTokens > 0 ? formatTokensCompact(day.totalTokens) : "-"}</strong>
+                      </div>
+                    );
+                  }
+
                   return (
                     <span
                       key={day.date}
@@ -151,7 +207,7 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
                 })}
               </div>
               <div className="heatmap-legend">
-                <span>{t.analytics.weeks12}</span>
+                <span>{rangeCaption}</span>
                 <div className="heatmap-legend__scale" aria-hidden="true">
                   <span>{t.analytics.less}</span>
                   <span className="heatmap-cell heatmap-cell--l0" />
@@ -165,10 +221,10 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
             </div>
           )}
 
-          {usageAnalytics.models30d.length > 0 && totalModelUsd > 0 && (
+          {rangeModels.length > 0 && totalModelUsd > 0 && (
             <div className="model-share">
               <div className="model-share__bar" aria-hidden="true">
-                {usageAnalytics.models30d.map((m, idx) => {
+                {rangeModels.map((m, idx) => {
                   const pct = Math.max(2, (m.estimatedUsd / totalModelUsd) * 100);
                   return (
                     <span
@@ -183,7 +239,7 @@ export function UsageAnalyticsCard({ state, onRefresh }: Props) {
                 })}
               </div>
               <div className="model-share__legend tabular">
-                {usageAnalytics.models30d.slice(0, 4).map((m, idx) => {
+                {rangeModels.slice(0, 4).map((m, idx) => {
                   const pct = Math.round((m.estimatedUsd / totalModelUsd) * 100);
                   return (
                     <span key={`${m.provider}:${m.model}`} className="model-share__item">

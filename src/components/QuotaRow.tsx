@@ -282,17 +282,17 @@ export function QuotaRow({
                   </div>
 
                   <div className="meter__track">
-                    <div className={`meter__bar-clip${isRefreshing ? " meter__bar-clip--refreshing" : ""}`}>
+                    <div className="meter__bar-clip">
                       {pct !== null ? (
                         <div
-                          className={`meter__fill${celebrateKey ? " meter__fill--pop" : ""}`}
+                          className={`meter__fill${isRefreshing ? " meter__fill--refreshing" : ""}${celebrateKey ? " meter__fill--pop" : ""}`}
                           style={{
                             width: `${Math.max(0, Math.min(100, pct))}%`,
-                            background: quotaBarColor(pct, meter.baseColor)
+                            backgroundColor: isRefreshing ? undefined : quotaBarColor(pct, meter.baseColor)
                           }}
                         />
                       ) : (
-                        <div className="meter__empty" />
+                        <div className={`meter__empty${isRefreshing ? " meter__empty--refreshing" : ""}`} />
                       )}
                     </div>
                     {pacing && (

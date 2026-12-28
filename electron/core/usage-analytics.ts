@@ -1,11 +1,14 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DailyActivityPoint, ModelUsageBreakdown, UsageAnalyticsSnapshot } from "./types";
 
 const DAY_MS = 86_400_000;
-const HEATMAP_DAYS = 84;
+const HEATMAP_DAYS = 90;
 const MAX_SCAN_AGE_DAYS = 95;
+const DEFAULT_CODEX_CACHED_RATIO = 0.95;
+const DEFAULT_CODEX_OUTPUT_RATIO = 0.005;
 
 export interface ModelPricing {
   input: number;
@@ -25,16 +28,34 @@ export interface ParsedUsageRecord {
   totalTokens: number;
 }
 
+export interface CodexSqliteThreadRow {
+  rollout_path?: string | null;
+  created_at?: number | null;
+  updated_at?: number | null;
+  tokens_used?: number | null;
+  model?: string | null;
+  creator_user_id?: string | null;
+}
+
 interface CachedFileEntry {
   mtimeMs: number;
   size: number;
   records: ParsedUsageRecord[];
 }
 
+interface CachedSqliteEntry {
+  mtimeMs: number;
+  size: number;
+  cutoffSec: number;
+  rows: CodexSqliteThreadRow[];
+}
+
 const fileCache = new Map<string, CachedFileEntry>();
+const sqliteCache = new Map<string, CachedSqliteEntry>();
 
 export function clearUsageAnalyticsCache(): void {
   fileCache.clear();
+  sqliteCache.clear();
 }
 
 export function createEmptyUsageAnalytics(
@@ -44,6 +65,7 @@ export function createEmptyUsageAnalytics(
     status,
     scannedAt: null,
     errorMessage: null,
+    distinctAccounts: 0,
     todayUsd: 0,
     last7dUsd: 0,
     last30dUsd: 0,
@@ -52,12 +74,16 @@ export function createEmptyUsageAnalytics(
     last7dTokens: 0,
     last30dTokens: 0,
     last90dTokens: 0,
-    cacheHitRatePct: 0,
+    cacheHitRate7dPct: 0,
+    cacheHitRate30dPct: 0,
+    cacheHitRate90dPct: 0,
     activeDays90d: 0,
     currentStreakDays: 0,
     totalCalls30d: 0,
+    models7d: [],
     models30d: [],
-    heatmap84d: []
+    models90d: [],
+    heatmap90d: []
   };
 }
 
@@ -312,6 +338,77 @@ export function parseClaudeJsonlUsage(content: string): ParsedUsageRecord[] {
   return [...byId.values(), ...anonymous];
 }
 
+function findLatestCodexSqlitePath(codexHome: string): string | null {
+  if (!fs.existsSync(codexHome)) return null;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(codexHome);
+  } catch {
+    return null;
+  }
+
+  const candidates = entries
+    .map((name) => {
+      const match = /^state_(\d+)\.sqlite$/.exec(name);
+      return match ? { name, version: Number(match[1]) } : null;
+    })
+    .filter((item): item is { name: string; version: number } => item !== null)
+    .sort((a, b) => b.version - a.version);
+
+  return candidates.length > 0 ? path.join(codexHome, candidates[0].name) : null;
+}
+
+/**
+ * Reads numeric thread totals and account identifiers across all accounts from Codex's SQLite index.
+ * Strictly read-only: never selects titles, prompts, cwd, or project fields.
+ */
+export function readCodexSqliteThreads(
+  dbPath: string,
+  cutoffSec: number,
+  useCache: boolean = true
+): CodexSqliteThreadRow[] {
+  if (!fs.existsSync(dbPath)) return [];
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(dbPath);
+  } catch {
+    return [];
+  }
+
+  const cached = useCache ? sqliteCache.get(dbPath) : undefined;
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.cutoffSec === cutoffSec) {
+    return cached.rows;
+  }
+
+  const sql = `SELECT rollout_path, created_at, updated_at, tokens_used, model, creator_user_id FROM threads WHERE tokens_used > 0 AND updated_at >= ${Math.floor(cutoffSec)};`;
+
+  let output = "";
+  try {
+    output = execFileSync("sqlite3", ["-readonly", "-json", dbPath, sql], {
+      encoding: "utf8",
+      timeout: 5_000,
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+  } catch {
+    return [];
+  }
+
+  if (!output.trim()) return [];
+  let rows: CodexSqliteThreadRow[];
+  try {
+    const parsed = JSON.parse(output);
+    rows = Array.isArray(parsed) ? (parsed as CodexSqliteThreadRow[]) : [];
+  } catch {
+    return [];
+  }
+
+  if (useCache) {
+    sqliteCache.set(dbPath, { mtimeMs: stat.mtimeMs, size: stat.size, cutoffSec, rows });
+  }
+  return rows;
+}
+
 function collectJsonlFiles(dir: string, cutoffMs: number, out: Array<{ filePath: string; mtimeMs: number; size: number }>): void {
   if (!fs.existsSync(dir)) return;
   let entries: fs.Dirent[];
@@ -338,7 +435,7 @@ function collectJsonlFiles(dir: string, cutoffMs: number, out: Array<{ filePath:
   }
 }
 
-function utcDateKey(ms: number): string {
+function localDateKey(ms: number): string {
   const d = new Date(ms);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -352,18 +449,53 @@ function startOfLocalDay(ms: number): number {
   return d.getTime();
 }
 
+function finalizeModels(map: Map<string, ModelUsageBreakdown>): ModelUsageBreakdown[] {
+  return [...map.values()]
+    .map((m) => ({ ...m, estimatedUsd: roundUsd(m.estimatedUsd) }))
+    .sort((a, b) => b.estimatedUsd - a.estimatedUsd)
+    .slice(0, 5);
+}
+
+function accumulateModel(
+  map: Map<string, ModelUsageBreakdown>,
+  rec: ParsedUsageRecord,
+  cost: number
+): void {
+  const key = `${rec.provider}:${rec.model}`;
+  const existing = map.get(key) ?? {
+    model: rec.model,
+    provider: rec.provider,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    estimatedUsd: 0,
+    calls: 0
+  };
+  existing.inputTokens += rec.inputTokens;
+  existing.cachedInputTokens += rec.cachedInputTokens;
+  existing.outputTokens += rec.outputTokens;
+  existing.totalTokens += rec.totalTokens;
+  existing.estimatedUsd += cost;
+  existing.calls += 1;
+  map.set(key, existing);
+}
+
 export function scanLocalUsageAnalytics(options: {
+  codexHome?: string;
   codexDirs?: string[];
   claudeDirs?: string[];
+  sqlitePaths?: string[];
   nowMs?: number;
   useCache?: boolean;
 } = {}): UsageAnalyticsSnapshot {
   const nowMs = options.nowMs ?? Date.now();
   const useCache = options.useCache !== false;
   const home = os.homedir();
+  const codexHome = options.codexHome ?? path.join(home, ".codex");
   const codexDirs = options.codexDirs ?? [
-    path.join(home, ".codex", "sessions"),
-    path.join(home, ".codex", "archived_sessions")
+    path.join(codexHome, "sessions"),
+    path.join(codexHome, "archived_sessions")
   ];
   const claudeDirs = options.claudeDirs ?? [path.join(home, ".claude", "projects")];
 
@@ -375,37 +507,59 @@ export function scanLocalUsageAnalytics(options: {
 
   const allRecords: ParsedUsageRecord[] = [];
   const activePaths = new Set<string>();
+  const scannedResolvedPaths = new Set<string>();
+  let hasClaudeRecords = false;
 
-  const scanGroup = (dirs: string[], parser: (content: string) => ParsedUsageRecord[]) => {
+  let codexSampleInput = 0;
+  let codexSampleCached = 0;
+  let codexSampleOutput = 0;
+  let codexSampleTotal = 0;
+
+  const scanGroup = (
+    dirs: string[],
+    parser: (content: string) => ParsedUsageRecord[],
+    isCodex: boolean
+  ) => {
     const files: Array<{ filePath: string; mtimeMs: number; size: number }> = [];
     for (const dir of dirs) collectJsonlFiles(dir, fileCutoffMs, files);
 
     for (const file of files) {
       activePaths.add(file.filePath);
+      scannedResolvedPaths.add(path.resolve(file.filePath));
       const cached = useCache ? fileCache.get(file.filePath) : undefined;
+      let records: ParsedUsageRecord[];
+
       if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
-        for (const rec of cached.records) allRecords.push(rec);
-        continue;
+        records = cached.records;
+      } else {
+        let raw: string;
+        try {
+          raw = fs.readFileSync(file.filePath, "utf8");
+        } catch {
+          continue;
+        }
+        records = parser(raw);
+        if (useCache) {
+          fileCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, records });
+        }
       }
 
-      let raw: string;
-      try {
-        raw = fs.readFileSync(file.filePath, "utf8");
-      } catch {
-        continue;
+      if (!isCodex && records.length > 0) hasClaudeRecords = true;
+      for (const rec of records) {
+        allRecords.push(rec);
+        if (isCodex) {
+          codexSampleInput += rec.inputTokens;
+          codexSampleCached += rec.cachedInputTokens;
+          codexSampleOutput += rec.outputTokens;
+          codexSampleTotal += rec.totalTokens;
+        }
       }
-
-      const records = parser(raw);
-      if (useCache) {
-        fileCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, records });
-      }
-      for (const rec of records) allRecords.push(rec);
     }
   };
 
   try {
-    scanGroup(codexDirs, parseCodexJsonlUsage);
-    scanGroup(claudeDirs, parseClaudeJsonlUsage);
+    scanGroup(codexDirs, parseCodexJsonlUsage, true);
+    scanGroup(claudeDirs, parseClaudeJsonlUsage, false);
   } catch (err) {
     return {
       ...createEmptyUsageAnalytics("idle"),
@@ -421,6 +575,60 @@ export function scanLocalUsageAnalytics(options: {
     }
   }
 
+  // Empirical ratios from live Codex JSONL rollouts let us estimate older SQLite-only threads accurately.
+  const cachedRatio = codexSampleInput > 0
+    ? Math.max(0, Math.min(0.99, codexSampleCached / codexSampleInput))
+    : DEFAULT_CODEX_CACHED_RATIO;
+  const outputRatio = codexSampleTotal > 0
+    ? Math.max(0.001, Math.min(0.25, codexSampleOutput / codexSampleTotal))
+    : DEFAULT_CODEX_OUTPUT_RATIO;
+
+  const sqlitePaths = options.sqlitePaths ?? (() => {
+    const latest = findLatestCodexSqlitePath(codexHome);
+    return latest ? [latest] : [];
+  })();
+
+  const distinctAccountIds = new Set<string>();
+  const cutoffSec = Math.floor(start90dMs / 1000);
+  const seenSqliteRollouts = new Set<string>();
+
+  for (const dbPath of sqlitePaths) {
+    const rows = readCodexSqliteThreads(dbPath, cutoffSec, useCache);
+    for (const row of rows) {
+      if (typeof row.creator_user_id === "string" && row.creator_user_id.trim()) {
+        distinctAccountIds.add(row.creator_user_id.trim());
+      }
+      const tokensUsed = nonNegNum(row.tokens_used);
+      if (tokensUsed <= 0) continue;
+
+      const rollout = typeof row.rollout_path === "string" && row.rollout_path.trim()
+        ? path.resolve(row.rollout_path.trim())
+        : null;
+      if (rollout) {
+        if (scannedResolvedPaths.has(rollout) || seenSqliteRollouts.has(rollout)) continue;
+        seenSqliteRollouts.add(rollout);
+      }
+
+      const rawSec = nonNegNum(row.updated_at) || nonNegNum(row.created_at);
+      if (rawSec <= 0) continue;
+      const timestampMs = rawSec * 1000;
+      const outputTokens = Math.round(tokensUsed * outputRatio);
+      const inputTokens = Math.max(0, tokensUsed - outputTokens);
+      const cachedInputTokens = Math.round(inputTokens * cachedRatio);
+
+      allRecords.push({
+        timestampMs,
+        provider: "codex",
+        model: typeof row.model === "string" && row.model.trim() ? row.model.trim() : "codex",
+        inputTokens,
+        cachedInputTokens,
+        cacheWriteTokens: 0,
+        outputTokens,
+        totalTokens: tokensUsed
+      });
+    }
+  }
+
   let todayUsd = 0;
   let last7dUsd = 0;
   let last30dUsd = 0;
@@ -429,21 +637,32 @@ export function scanLocalUsageAnalytics(options: {
   let last7dTokens = 0;
   let last30dTokens = 0;
   let last90dTokens = 0;
+
+  let input7d = 0;
+  let cached7d = 0;
   let input30d = 0;
   let cached30d = 0;
+  let input90d = 0;
+  let cached90d = 0;
   let totalCalls30d = 0;
 
   const dailyMap = new Map<string, { totalTokens: number; estimatedUsd: number; calls: number }>();
-  const modelMap = new Map<string, ModelUsageBreakdown>();
+  const modelsMap7d = new Map<string, ModelUsageBreakdown>();
+  const modelsMap30d = new Map<string, ModelUsageBreakdown>();
+  const modelsMap90d = new Map<string, ModelUsageBreakdown>();
 
   for (const rec of allRecords) {
     if (rec.timestampMs < start90dMs || rec.timestampMs > nowMs + DAY_MS) continue;
     const cost = estimateTokenCostUsd(rec.model, rec);
+    const totalIn = rec.provider === "claude" ? rec.inputTokens + rec.cachedInputTokens : rec.inputTokens;
 
     last90dUsd += cost;
     last90dTokens += rec.totalTokens;
+    input90d += totalIn;
+    cached90d += rec.cachedInputTokens;
+    accumulateModel(modelsMap90d, rec, cost);
 
-    const dateKey = utcDateKey(rec.timestampMs);
+    const dateKey = localDateKey(rec.timestampMs);
     const existingDay = dailyMap.get(dateKey) ?? { totalTokens: 0, estimatedUsd: 0, calls: 0 };
     existingDay.totalTokens += rec.totalTokens;
     existingDay.estimatedUsd += cost;
@@ -453,33 +672,18 @@ export function scanLocalUsageAnalytics(options: {
     if (rec.timestampMs >= start30dMs) {
       last30dUsd += cost;
       last30dTokens += rec.totalTokens;
-      input30d += rec.provider === "claude" ? rec.inputTokens + rec.cachedInputTokens : rec.inputTokens;
+      input30d += totalIn;
       cached30d += rec.cachedInputTokens;
       totalCalls30d += 1;
-
-      const modelKey = `${rec.provider}:${rec.model}`;
-      const existingModel = modelMap.get(modelKey) ?? {
-        model: rec.model,
-        provider: rec.provider,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        totalTokens: 0,
-        estimatedUsd: 0,
-        calls: 0
-      };
-      existingModel.inputTokens += rec.inputTokens;
-      existingModel.cachedInputTokens += rec.cachedInputTokens;
-      existingModel.outputTokens += rec.outputTokens;
-      existingModel.totalTokens += rec.totalTokens;
-      existingModel.estimatedUsd += cost;
-      existingModel.calls += 1;
-      modelMap.set(modelKey, existingModel);
+      accumulateModel(modelsMap30d, rec, cost);
     }
 
     if (rec.timestampMs >= start7dMs) {
       last7dUsd += cost;
       last7dTokens += rec.totalTokens;
+      input7d += totalIn;
+      cached7d += rec.cachedInputTokens;
+      accumulateModel(modelsMap7d, rec, cost);
     }
 
     if (rec.timestampMs >= todayStartMs) {
@@ -490,7 +694,7 @@ export function scanLocalUsageAnalytics(options: {
 
   const heatmapRaw: Array<{ date: string; totalTokens: number; estimatedUsd: number; calls: number }> = [];
   for (let i = HEATMAP_DAYS - 1; i >= 0; i -= 1) {
-    const key = utcDateKey(todayStartMs - i * DAY_MS);
+    const key = localDateKey(todayStartMs - i * DAY_MS);
     const day = dailyMap.get(key);
     heatmapRaw.push({
       date: key,
@@ -509,7 +713,7 @@ export function scanLocalUsageAnalytics(options: {
   const q2 = nonZero.length > 0 ? nonZero[Math.floor(nonZero.length * 0.5)] : 0;
   const q3 = nonZero.length > 0 ? nonZero[Math.floor(nonZero.length * 0.75)] : 0;
 
-  const heatmap84d: DailyActivityPoint[] = heatmapRaw.map((d) => {
+  const heatmap90d: DailyActivityPoint[] = heatmapRaw.map((d) => {
     let level: 0 | 1 | 2 | 3 | 4 = 0;
     if (d.totalTokens > 0) {
       if (d.totalTokens >= q3 && q3 > 0) level = 4;
@@ -533,17 +737,15 @@ export function scanLocalUsageAnalytics(options: {
   }
 
   const activeDays90d = [...dailyMap.values()].filter((d) => d.calls > 0).length;
-  const models30d = [...modelMap.values()]
-    .map((m) => ({ ...m, estimatedUsd: roundUsd(m.estimatedUsd) }))
-    .sort((a, b) => b.estimatedUsd - a.estimatedUsd)
-    .slice(0, 5);
-
-  const cacheHitRatePct = input30d > 0 ? Math.min(100, Math.round((cached30d / input30d) * 100)) : 0;
+  const distinctAccounts =
+    distinctAccountIds.size + (hasClaudeRecords ? 1 : 0) ||
+    (last90dTokens > 0 ? 1 : 0);
 
   return {
     status: "ok",
     scannedAt: new Date(nowMs).toISOString(),
     errorMessage: null,
+    distinctAccounts,
     todayUsd: roundUsd(todayUsd),
     last7dUsd: roundUsd(last7dUsd),
     last30dUsd: roundUsd(last30dUsd),
@@ -552,12 +754,16 @@ export function scanLocalUsageAnalytics(options: {
     last7dTokens,
     last30dTokens,
     last90dTokens,
-    cacheHitRatePct,
+    cacheHitRate7dPct: input7d > 0 ? Math.min(100, Math.round((cached7d / input7d) * 100)) : 0,
+    cacheHitRate30dPct: input30d > 0 ? Math.min(100, Math.round((cached30d / input30d) * 100)) : 0,
+    cacheHitRate90dPct: input90d > 0 ? Math.min(100, Math.round((cached90d / input90d) * 100)) : 0,
     activeDays90d,
     currentStreakDays,
     totalCalls30d,
-    models30d,
-    heatmap84d
+    models7d: finalizeModels(modelsMap7d),
+    models30d: finalizeModels(modelsMap30d),
+    models90d: finalizeModels(modelsMap90d),
+    heatmap90d
   };
 }
 
