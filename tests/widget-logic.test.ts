@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecast";
-import { DEFAULT_SETTINGS, type CodexAccount, type OrchestratorState } from "../electron/core/types";
+import { DEFAULT_SETTINGS, createEmptyHubState, type CodexAccount, type OrchestratorState } from "../electron/core/types";
 import { createInitialUpdateState } from "../electron/core/updater";
 import { createEmptyUsageAnalytics } from "../electron/core/usage-analytics";
 import { selectCompactWidgetTarget } from "../electron/core/widget-logic";
@@ -57,6 +57,7 @@ function makeState(accounts: CodexAccount[]): OrchestratorState {
     warmingAccountIds: [],
     loggingInSlotId: null,
     isLoggingInNew: false,
+    hub: createEmptyHubState("test-peer", "Adrian", ""),
     statusMessage: null,
     errorMessage: null
   };

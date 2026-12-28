@@ -25,5 +25,25 @@ await Promise.all([
     external: ["electron"],
     minify: true,
     sourcemap: false
+  }),
+  build({
+    entryPoints: ["electron/hub-mcp-entry.ts"],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+    outfile: "dist-electron/hub-mcp.cjs",
+    minify: true,
+    sourcemap: false
+  }),
+  build({
+    entryPoints: ["electron/hub-relay-entry.ts"],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+    outfile: "dist-electron/hub-relay.cjs",
+    minify: true,
+    sourcemap: false
   })
 ]);

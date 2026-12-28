@@ -377,6 +377,60 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
       </div>
 
       <div className="settings-group">
+        <h3>{t.settings.hubSection}</h3>
+        <div className="panel">
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.hubName}</strong>
+              <span>{t.settings.hubNameSub}</span>
+            </div>
+            <input
+              type="text"
+              value={settings.hubDisplayName}
+              maxLength={64}
+              placeholder={state.profileName}
+              onChange={(e) => onUpdateSettings({ hubDisplayName: e.target.value })}
+              style={{ width: 170 }}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.hubPort}</strong>
+              <span>{t.settings.hubPortSub}</span>
+            </div>
+            <input
+              type="number"
+              min={1024}
+              max={65535}
+              value={settings.hubPort}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isFinite(n) && n >= 1024 && n <= 65535) {
+                  onUpdateSettings({ hubPort: Math.round(n) });
+                }
+              }}
+              style={{ width: 92 }}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.hubNotify}</strong>
+              <span>{t.settings.hubNotifySub}</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.hubNotifications ? " is-on" : ""}`}
+              aria-pressed={settings.hubNotifications}
+              aria-label={t.settings.hubNotify}
+              onClick={() => onUpdateSettings({ hubNotifications: !settings.hubNotifications })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-group">
         <h3>{t.settings.updatesSection}</h3>
         <div className="panel">
           <div className="settings-row">
@@ -529,6 +583,18 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
               <span className="mono-path">{diagnostics.vaultFilePath}</span>
             </div>
             <span className="pill">0600</span>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.hubBridge}</strong>
+              <span className="mono-path">
+                {state.hub.bridgePort ? `http://127.0.0.1:${state.hub.bridgePort}` : t.settings.hubBridgeOff}
+              </span>
+            </div>
+            <span className={`pill${state.hub.bridgePort ? " pill--accent" : ""}`}>
+              {state.hub.bridgePort ? "OK" : t.settings.missing}
+            </span>
           </div>
         </div>
       </div>

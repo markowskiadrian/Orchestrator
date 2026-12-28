@@ -1,5 +1,16 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ActiveView, AppSettings, OrchestratorAPI, OrchestratorState, PlaceholderInput, WidgetMode } from "./core/types";
+import type {
+  ActiveView,
+  AppSettings,
+  HubAgentSource,
+  HubAgentTarget,
+  HubMessageKind,
+  HubTaskInput,
+  OrchestratorAPI,
+  OrchestratorState,
+  PlaceholderInput,
+  WidgetMode
+} from "./core/types";
 
 const api: OrchestratorAPI = {
   getState: () => ipcRenderer.invoke("state:get"),
@@ -55,6 +66,35 @@ const api: OrchestratorAPI = {
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("settings:update", patch),
+  hubStartHost: (opts: { roomName: string; port?: number; password?: string }) => ipcRenderer.invoke("hub:start-host", opts),
+  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string; password?: string }) => ipcRenderer.invoke("hub:join-room", opts),
+  hubSetPassword: (password: string | null) => ipcRenderer.invoke("hub:set-password", password),
+  hubCreateTask: (input: HubTaskInput) => ipcRenderer.invoke("hub:create-task", input),
+  hubApproveTask: (opts: { taskId: string; workingDir?: string }) => ipcRenderer.invoke("hub:approve-task", opts),
+  hubRejectTask: (taskId: string) => ipcRenderer.invoke("hub:reject-task", taskId),
+  hubCancelTask: (taskId: string) => ipcRenderer.invoke("hub:cancel-task", taskId),
+  hubPickWorkspaceDir: () => ipcRenderer.invoke("hub:pick-workspace-dir"),
+  hubSetPeerAutoApprove: (opts: { peerId: string; enabled: boolean; confirmationPhrase?: string }) =>
+    ipcRenderer.invoke("hub:set-peer-auto-approve", opts),
+  hubRevokeAllAutoApprove: () => ipcRenderer.invoke("hub:revoke-all-auto-approve"),
+  hubDisconnect: () => ipcRenderer.invoke("hub:disconnect"),
+  hubSendMessage: (input: {
+    text: string;
+    kind?: HubMessageKind;
+    agent?: HubAgentSource;
+    agentLabel?: string;
+    branch?: string;
+    repo?: string;
+    files?: string[];
+    channel?: string;
+  }) => ipcRenderer.invoke("hub:send-message", input),
+  hubClearMessages: () => ipcRenderer.invoke("hub:clear-messages"),
+  hubSelectIp: (ip: string) => ipcRenderer.invoke("hub:select-ip", ip),
+  hubRegenerateKey: () => ipcRenderer.invoke("hub:regenerate-key"),
+  hubInstallIntegration: (target: HubAgentTarget) => ipcRenderer.invoke("hub:install-integration", target),
+  hubUninstallIntegration: (target: HubAgentTarget) => ipcRenderer.invoke("hub:uninstall-integration", target),
+  hubRefreshIntegrations: () => ipcRenderer.invoke("hub:refresh-integrations"),
+  copyText: (text: string, toastMessage?: string) => ipcRenderer.invoke("clipboard:write", text, toastMessage),
   clearError: () => ipcRenderer.invoke("error:clear")
 };
 

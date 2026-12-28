@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -24,6 +24,9 @@ import {
   MIN_FORECAST_POLL_MS
 } from "./core/codex-reset-forecast";
 import { fetchCodexUsage } from "./core/codex-usage";
+import { getMcpScriptPath } from "./core/hub-integrations";
+import { HubManager } from "./core/hub-manager";
+import { createEmptyHubState, type HubAgentSource, type HubAgentTarget, type HubMessage, type HubMessageKind, type HubTaskInput, type HubTaskRequest } from "./core/hub-types";
 import { orderWithJitterShuffle, runSequentiallyWithJitter } from "./core/jitter";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
 import {
@@ -121,6 +124,7 @@ let widgetSaveTimer: NodeJS.Timeout | null = null;
 let lastDailyWarmupDay: string | null = null;
 let lastWidgetSnapshotHash = "";
 let lastWidgetReloadAtMs = 0;
+let hubManager: HubManager | null = null;
 
 function isPl(): boolean {
   return settings?.language === "pl";
@@ -237,9 +241,51 @@ function buildState(): OrchestratorState {
     warmingAccountIds: [...warmingAccountIds],
     loggingInSlotId,
     isLoggingInNew,
+    hub: hubManager ? hubManager.getState() : createEmptyHubState("init", getHubDisplayName(), getMcpScriptPath()),
     statusMessage,
     errorMessage
   };
+}
+
+function getHubDisplayName(): string {
+  const custom = settings?.hubDisplayName?.trim();
+  if (custom) return custom;
+  const profile = settings?.profileName?.trim();
+  if (profile) return profile;
+  return getProfileName();
+}
+
+function getMcpBundleSourcePath(): string {
+  const direct = path.join(__dirname, "hub-mcp.cjs");
+  const unpacked = direct.replace("app.asar", "app.asar.unpacked");
+  if (unpacked !== direct && fs.existsSync(unpacked)) return unpacked;
+  return direct;
+}
+
+function notifyHubMessage(msg: HubMessage): void {
+  if (!settings?.hubNotifications || !Notification.isSupported()) return;
+  const title = msg.kind === "blocked"
+    ? (isPl() ? `Agent Hub: blokada (${msg.senderName})` : `Agent Hub: blocked (${msg.senderName})`)
+    : (isPl() ? `Agent Hub: przekazanie (${msg.senderName})` : `Agent Hub: handoff (${msg.senderName})`);
+  const body = msg.branch ? `[${msg.branch}] ${msg.text}` : msg.text;
+  const notification = new Notification({ title, body: body.slice(0, 200) });
+  notification.on("click", () => showMainWindow("hub"));
+  notification.show();
+}
+
+function notifyHubTask(task: HubTaskRequest): void {
+  if (!Notification.isSupported()) return;
+  const title = task.autoApproved
+    ? (isPl()
+        ? `Agent Hub: auto-uruchomienie ${task.targetAgent} (${task.fromPeerName})`
+        : `Agent Hub: auto-running ${task.targetAgent} (${task.fromPeerName})`)
+    : (isPl()
+        ? `Agent Hub: prośba o zadanie od ${task.fromPeerName}`
+        : `Agent Hub: task request from ${task.fromPeerName}`);
+  const body = `${task.targetAgent}: ${task.prompt.slice(0, 160)}`;
+  const notification = new Notification({ title, body });
+  notification.on("click", () => showMainWindow("hub"));
+  notification.show();
 }
 
 function emitState(): void {
@@ -958,6 +1004,7 @@ function updateTrayMenu(): void {
 
   const menu = Menu.buildFromTemplate([
     { label: isPl() ? "Otwórz Orchestrator" : "Open Orchestrator", click: () => showMainWindow() },
+    { label: "Agent Hub", click: () => showMainWindow("hub") },
     {
       label: widgetOpen
         ? (isPl() ? "Ukryj widget pulpitu" : "Hide desktop widget")
@@ -1450,6 +1497,173 @@ function registerIpc(): void {
     emitState();
   });
 
+  ipcMain.handle("hub:start-host", async (_event, opts: { roomName: string; port?: number; password?: string }) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const result = await hubManager.startHost(opts);
+    if (result.ok) {
+      settings = { ...settings, hubPort: hubManager.getState().listenPort };
+      persistVault();
+      setStatus(isPl() ? "Uruchomiono pokój Agent Hub" : "Agent Hub room started");
+    }
+    return result;
+  });
+
+  ipcMain.handle("hub:join-room", async (_event, opts: { inviteOrUrl: string; roomKey?: string; password?: string }) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const result = await hubManager.joinRoom(opts);
+    if (result.ok) {
+      setStatus(isPl() ? "Połączono z pokojem Agent Hub" : "Joined Agent Hub room");
+    }
+    return result;
+  });
+
+  ipcMain.handle("hub:set-password", (_event, password: string | null) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const res = hubManager.setPassword(password);
+    if (res.ok) {
+      setStatus(
+        password && password.trim()
+          ? (isPl() ? "Zaktualizowano hasło pokoju" : "Room password updated")
+          : (isPl() ? "Usunięto hasło pokoju" : "Room password removed")
+      );
+    }
+    return res;
+  });
+
+  ipcMain.handle("hub:create-task", async (_event, input: HubTaskInput) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const res = await hubManager.createTask(input);
+    if (res.ok) {
+      setStatus(isPl() ? "Wysłano prośbę o zadanie" : "Task request sent");
+    }
+    return res;
+  });
+
+  ipcMain.handle("hub:approve-task", async (_event, opts: { taskId: string; workingDir?: string }) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const res = await hubManager.approveTask({ taskId: opts.taskId, workingDir: opts.workingDir });
+    if (res.ok) {
+      setStatus(isPl() ? "Zatwierdzono i uruchomiono zadanie" : "Task approved and started");
+    }
+    return res;
+  });
+
+  ipcMain.handle("hub:reject-task", async (_event, taskId: string) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    const res = await hubManager.rejectTask(taskId);
+    if (res.ok) {
+      setStatus(isPl() ? "Odrzucono zadanie" : "Task rejected");
+    }
+    return res;
+  });
+
+  ipcMain.handle("hub:cancel-task", async (_event, taskId: string) => {
+    if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+    return hubManager.cancelTask(taskId);
+  });
+
+  ipcMain.handle("hub:pick-workspace-dir", async () => {
+    const result = await dialog.showOpenDialog({
+      title: isPl() ? "Wybierz folder roboczy dla zadań agenta" : "Select workspace folder for delegated tasks",
+      properties: ["openDirectory", "createDirectory"]
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const chosen = result.filePaths[0];
+    settings = { ...settings, hubTaskWorkspaceDir: chosen };
+    persistVault();
+    emitState();
+    return chosen;
+  });
+
+  ipcMain.handle(
+    "hub:set-peer-auto-approve",
+    (_event, opts: { peerId: string; enabled: boolean; confirmationPhrase?: string }) => {
+      if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+      const res = hubManager.setPeerAutoApprove(opts);
+      if (res.ok) {
+        setStatus(
+          opts.enabled
+            ? (isPl() ? "Włączono auto-zgodę dla tej sesji" : "Session auto-approve enabled")
+            : (isPl() ? "Cofnięto auto-zgodę" : "Auto-approve revoked")
+        );
+      }
+      return res;
+    }
+  );
+
+  ipcMain.handle("hub:revoke-all-auto-approve", () => {
+    hubManager?.revokeAllAutoApprove();
+    setStatus(isPl() ? "Cofnięto wszystkie auto-zgody" : "Revoked all auto-approvals");
+  });
+
+  ipcMain.handle("hub:disconnect", async () => {
+    if (!hubManager) return;
+    await hubManager.disconnect();
+    setStatus(isPl() ? "Rozłączono z Agent Hub" : "Disconnected from Agent Hub");
+  });
+
+  ipcMain.handle(
+    "hub:send-message",
+    async (
+      _event,
+      input: {
+        text: string;
+        kind?: HubMessageKind;
+        agent?: HubAgentSource;
+        agentLabel?: string;
+        branch?: string;
+        repo?: string;
+        files?: string[];
+        channel?: string;
+      }
+    ) => {
+      if (!hubManager) return { ok: false, error: "Agent Hub not initialized." };
+      return hubManager.sendMessage(input);
+    }
+  );
+
+  ipcMain.handle("hub:clear-messages", async () => {
+    if (!hubManager) return;
+    await hubManager.clearMessages();
+  });
+
+  ipcMain.handle("hub:select-ip", (_event, ip: string) => {
+    hubManager?.selectIp(ip);
+  });
+
+  ipcMain.handle("hub:regenerate-key", () => {
+    hubManager?.regenerateKey();
+    setStatus(isPl() ? "Wygenerowano nowy klucz pokoju" : "Generated a new room key");
+  });
+
+  ipcMain.handle("hub:install-integration", (_event, target: HubAgentTarget) => {
+    if (!hubManager) return { ok: false, message: "Agent Hub not initialized." };
+    const res = hubManager.installIntegrationTarget(target);
+    if (res.ok) setStatus(res.message);
+    return res;
+  });
+
+  ipcMain.handle("hub:uninstall-integration", (_event, target: HubAgentTarget) => {
+    if (!hubManager) return { ok: false, message: "Agent Hub not initialized." };
+    const res = hubManager.uninstallIntegrationTarget(target);
+    if (res.ok) setStatus(res.message);
+    return res;
+  });
+
+  ipcMain.handle("hub:refresh-integrations", () => {
+    hubManager?.refreshIntegrations();
+  });
+
+  ipcMain.handle("clipboard:write", (_event, text: string, toastMessage?: string) => {
+    try {
+      clipboard.writeText(String(text ?? ""));
+      if (toastMessage) setStatus(toastMessage);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   ipcMain.handle("error:clear", () => {
     setError(null);
   });
@@ -1484,6 +1698,15 @@ if (!gotLock) {
     if (syncLiveAccount()) persistVault();
 
     recomputeActive();
+    hubManager = new HubManager({
+      mcpBundleSourcePath: getMcpBundleSourcePath(),
+      getPeerName: getHubDisplayName,
+      getWorkspaceDir: () => settings?.hubTaskWorkspaceDir ?? "",
+      onStateChange: () => emitState(),
+      onIncomingNotification: notifyHubMessage,
+      onTaskNotification: notifyHubTask
+    });
+    void hubManager.init();
     registerIpc();
 
     tray = new Tray(createTrayIcon());
@@ -1517,6 +1740,7 @@ if (!gotLock) {
     if (dailyWarmupTimer) clearTimeout(dailyWarmupTimer);
     if (statusTimer) clearTimeout(statusTimer);
     if (widgetSaveTimer) clearTimeout(widgetSaveTimer);
+    void hubManager?.dispose();
   });
 
   app.on("activate", () => showMainWindow());

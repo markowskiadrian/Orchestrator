@@ -144,7 +144,14 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
         : 50,
     usageAnalyticsEnabled: typeof raw.usageAnalyticsEnabled === "boolean" ? raw.usageAnalyticsEnabled : true,
     showCostEstimate: typeof raw.showCostEstimate === "boolean" ? raw.showCostEstimate : true,
-    showActivityHeatmap: typeof raw.showActivityHeatmap === "boolean" ? raw.showActivityHeatmap : true
+    showActivityHeatmap: typeof raw.showActivityHeatmap === "boolean" ? raw.showActivityHeatmap : true,
+    hubDisplayName: typeof raw.hubDisplayName === "string" ? raw.hubDisplayName.slice(0, 64) : "",
+    hubPort:
+      typeof raw.hubPort === "number" && Number.isFinite(raw.hubPort) && raw.hubPort >= 1024 && raw.hubPort <= 65535
+        ? Math.round(raw.hubPort)
+        : 47821,
+    hubNotifications: typeof raw.hubNotifications === "boolean" ? raw.hubNotifications : true,
+    hubTaskWorkspaceDir: typeof raw.hubTaskWorkspaceDir === "string" ? raw.hubTaskWorkspaceDir : ""
   };
 }
 

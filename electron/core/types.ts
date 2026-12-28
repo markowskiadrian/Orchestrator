@@ -1,9 +1,20 @@
+import type {
+  HubAgentSource,
+  HubAgentTarget,
+  HubMessageKind,
+  HubState,
+  HubTaskInput,
+  HubTaskRequest
+} from "./hub-types";
+
+export * from "./hub-types";
+
 export type AppLanguage = "en" | "pl";
 export type AppTheme = "dark" | "light" | "system";
 export type RefreshPolicy = "onReset" | "manual";
 export type AccountSortMode = "soonestReset" | "alphabetical";
 export type WarmupScheduleMode = "off" | "afterFiveHourReset" | "dailyTime" | "both";
-export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "settings";
+export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "hub" | "settings";
 export type ForecastConfidence = "low" | "medium" | "high" | "unknown";
 export type ForecastLikelihoodTier = "unlikely" | "possible" | "likely" | "veryLikely";
 export type BurnAlertLevel = "none" | "watch" | "burnSoon" | "burnNow";
@@ -228,6 +239,10 @@ export interface AppSettings {
   usageAnalyticsEnabled: boolean;
   showCostEstimate: boolean;
   showActivityHeatmap: boolean;
+  hubDisplayName: string;
+  hubPort: number;
+  hubNotifications: boolean;
+  hubTaskWorkspaceDir: string;
 }
 
 export interface DiagnosticsInfo {
@@ -270,6 +285,7 @@ export interface OrchestratorState {
   warmingAccountIds: string[];
   loggingInSlotId: string | null;
   isLoggingInNew: boolean;
+  hub: HubState;
   statusMessage: string | null;
   errorMessage: string | null;
 }
@@ -331,6 +347,34 @@ export interface OrchestratorAPI {
   downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  hubStartHost: (opts: { roomName: string; port?: number; password?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string; password?: string }) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  hubSetPassword: (password: string | null) => Promise<{ ok: boolean; error?: string }>;
+  hubCreateTask: (input: HubTaskInput) => Promise<{ ok: boolean; task?: HubTaskRequest; error?: string }>;
+  hubApproveTask: (opts: { taskId: string; workingDir?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubRejectTask: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
+  hubCancelTask: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
+  hubPickWorkspaceDir: () => Promise<string | null>;
+  hubSetPeerAutoApprove: (opts: { peerId: string; enabled: boolean; confirmationPhrase?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubRevokeAllAutoApprove: () => Promise<void>;
+  hubDisconnect: () => Promise<void>;
+  hubSendMessage: (input: {
+    text: string;
+    kind?: HubMessageKind;
+    agent?: HubAgentSource;
+    agentLabel?: string;
+    branch?: string;
+    repo?: string;
+    files?: string[];
+    channel?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  hubClearMessages: () => Promise<void>;
+  hubSelectIp: (ip: string) => Promise<void>;
+  hubRegenerateKey: () => Promise<void>;
+  hubInstallIntegration: (target: HubAgentTarget) => Promise<{ ok: boolean; message: string }>;
+  hubUninstallIntegration: (target: HubAgentTarget) => Promise<{ ok: boolean; message: string }>;
+  hubRefreshIntegrations: () => Promise<void>;
+  copyText: (text: string, toastMessage?: string) => Promise<boolean>;
   clearError: () => Promise<void>;
 }
 
@@ -359,5 +403,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   antigravityClaudePctPerFiveHour: 50,
   usageAnalyticsEnabled: true,
   showCostEstimate: true,
-  showActivityHeatmap: true
+  showActivityHeatmap: true,
+  hubDisplayName: "",
+  hubPort: 47821,
+  hubNotifications: true,
+  hubTaskWorkspaceDir: ""
 };
