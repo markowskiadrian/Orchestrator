@@ -18,7 +18,9 @@ const en = {
     maskEmails: "Hide emails",
     theme: "Switch theme",
     refreshAll: "Refresh all",
-    add: "Add"
+    add: "Add",
+    widget: "Desktop widget",
+    updateReady: (v: string) => `Update ${v}`
   },
   profile: {
     avgLeft: "avg left",
@@ -50,7 +52,37 @@ const en = {
     exportAuth: "Export auth.json",
     remove: "Remove",
     noEmail: "No email",
-    paceTooltip: (used: number, elapsed: number) => `${used}% used · ${elapsed}% of week elapsed`
+    paceTooltip: (used: number, elapsed: number) => `${used}% used · ${elapsed}% of week elapsed`,
+    burnTooltip: (needed: number, available: number | null, weeklyLeft: number) =>
+      available === null
+        ? `${weeklyLeft}% weekly left · ~${needed} full 5h windows to burn`
+        : `${weeklyLeft}% weekly left · ~${needed} full 5h windows needed · ${available} available before reset`,
+    burnRisk: "More 5h windows needed than left before reset"
+  },
+  forecast: {
+    title: "Codex reset forecast",
+    prob24h: "24h",
+    prob48h: "48h",
+    estWindow: "Est. window",
+    overdue: "Overdue",
+    lastReset: "Last reset",
+    poolBurn: "Pool to burn",
+    burnNow: "Burn now",
+    burnSoon: "Burn soon",
+    watch: "Watch",
+    calm: "Calm",
+    loading: "Fetching forecast...",
+    openSite: "Open codex-reset.com"
+  },
+  widget: {
+    fullReady: "Full ready",
+    nextReset: "Next reset",
+    active: "Active",
+    compact: "Compact",
+    advanced: "All",
+    openMain: "Open app",
+    empty: "No linked accounts yet",
+    pin: "Pin on top"
   },
   antigravity: {
     signedOut: "Signed out",
@@ -106,6 +138,26 @@ const en = {
     maskEmails: "Hide email addresses",
     restartChatGPT: "Restart ChatGPT app on switch",
     restartChatGPTSub: "Closes ChatGPT before switching Codex credentials, then reopens it.",
+    forecastSection: "Reset forecast",
+    forecastEnabled: "Fetch codex-reset.com forecast",
+    forecastAlerts: "Desktop burn notifications",
+    forecastThreshold: "Alert threshold (%)",
+    burnEstimate: "Weekly % per 5h window",
+    burnEstimateSub: "Used to estimate how many 5h windows remain to burn weekly quota.",
+    widgetSection: "Desktop widget",
+    widgetShow: "Show desktop widget",
+    widgetMode: "Widget layout",
+    widgetTop: "Float above other windows",
+    updatesSection: "Updates",
+    autoCheckUpdates: "Check GitHub releases automatically",
+    currentVersion: "Current version",
+    checkNow: "Check now",
+    checking: "Checking...",
+    upToDate: "Up to date",
+    updateAvailable: (v: string) => `Version ${v} available`,
+    download: "Download",
+    openRelease: "Open release",
+    install: "Restart & install",
     warmup: "Warm-ups",
     warmupMode: "Schedule",
     warmupOff: "Off",
@@ -138,7 +190,9 @@ const pl: typeof en = {
     maskEmails: "Ukryj e-maile",
     theme: "Zmień motyw",
     refreshAll: "Odśwież wszystko",
-    add: "Dodaj"
+    add: "Dodaj",
+    widget: "Widget pulpitu",
+    updateReady: (v: string) => `Aktualizacja ${v}`
   },
   profile: {
     avgLeft: "śr. zapas",
@@ -170,7 +224,37 @@ const pl: typeof en = {
     exportAuth: "Eksportuj auth.json",
     remove: "Usuń",
     noEmail: "Brak e-maila",
-    paceTooltip: (used: number, elapsed: number) => `${used}% zużyto · ${elapsed}% tygodnia minęło`
+    paceTooltip: (used: number, elapsed: number) => `${used}% zużyto · ${elapsed}% tygodnia minęło`,
+    burnTooltip: (needed: number, available: number | null, weeklyLeft: number) =>
+      available === null
+        ? `Zostało ${weeklyLeft}% tyg. · ~${needed} pełnych okien 5h do przepalenia`
+        : `Zostało ${weeklyLeft}% tyg. · potrzeba ~${needed} okien 5h · dostępnych ${available} przed resetem`,
+    burnRisk: "Więcej okien 5h potrzebnych niż dostępnych przed resetem"
+  },
+  forecast: {
+    title: "Prognoza resetu Codex",
+    prob24h: "24h",
+    prob48h: "48h",
+    estWindow: "Szac. okno",
+    overdue: "Po terminie",
+    lastReset: "Ostatni reset",
+    poolBurn: "Do przepalenia",
+    burnNow: "Przepalaj teraz",
+    burnSoon: "Warto zużyć",
+    watch: "Obserwuj",
+    calm: "Spokojnie",
+    loading: "Pobieram prognozę...",
+    openSite: "Otwórz codex-reset.com"
+  },
+  widget: {
+    fullReady: "Pełny limit",
+    nextReset: "Najbliższy reset",
+    active: "Aktywne",
+    compact: "Lekki",
+    advanced: "Wszystko",
+    openMain: "Otwórz",
+    empty: "Brak podpiętych kont",
+    pin: "Zawsze na wierzchu"
   },
   antigravity: {
     signedOut: "Wylogowane",
@@ -226,6 +310,26 @@ const pl: typeof en = {
     maskEmails: "Ukrywaj adresy e-mail",
     restartChatGPT: "Restartuj aplikację ChatGPT",
     restartChatGPTSub: "Zamyka ChatGPT przed zmianą konta Codex, a potem uruchamia ponownie.",
+    forecastSection: "Prognoza resetu",
+    forecastEnabled: "Pobieraj prognozę z codex-reset.com",
+    forecastAlerts: "Powiadomienia o przepaleniu limitu",
+    forecastThreshold: "Próg alertu (%)",
+    burnEstimate: "% limitu tyg. na okno 5h",
+    burnEstimateSub: "Służy do wyliczenia, ile okien 5h trzeba przepalić, by zużyć limit.",
+    widgetSection: "Widget pulpitu",
+    widgetShow: "Pokaż widget pulpitu",
+    widgetMode: "Tryb widgetu",
+    widgetTop: "Zawsze nad innymi oknami",
+    updatesSection: "Aktualizacje",
+    autoCheckUpdates: "Sprawdzaj wydania na GitHubie automatycznie",
+    currentVersion: "Obecna wersja",
+    checkNow: "Sprawdź teraz",
+    checking: "Sprawdzam...",
+    upToDate: "Aktualna",
+    updateAvailable: (v: string) => `Dostępna wersja ${v}`,
+    download: "Pobierz",
+    openRelease: "Otwórz wydanie",
+    install: "Uruchom ponownie i zainstaluj",
     warmup: "Warm-upy",
     warmupMode: "Harmonogram",
     warmupOff: "Wyłączony",

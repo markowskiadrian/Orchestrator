@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, Flame, KeyRound, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { AppLanguage } from "../../electron/core/types";
+import { computeWeeklyBurnWindows } from "../../electron/core/burn-calc";
 import { computeWeeklyPacing, formatCountdown, quotaBarColor } from "../lib/format";
 import { getStrings } from "../lib/i18n";
 
@@ -13,6 +14,7 @@ export interface QuotaMeter {
   baseColor: string;
   showPacing?: boolean;
   windowSeconds?: number;
+  weeklyPctPerFiveHour?: number;
 }
 
 interface QuotaRowProps {
@@ -141,6 +143,15 @@ export function QuotaRow({
                   ? `+${pacing.deltaPct}%`
                   : `${pacing.deltaPct}%`
                 : null;
+              const burn = meter.showPacing && meter.weeklyPctPerFiveHour
+                ? computeWeeklyBurnWindows({
+                    weeklyRemainingPct: pct,
+                    weeklyResetAt: meter.resetAt,
+                    weeklyResetAfterSeconds: meter.resetAfterSeconds ?? null,
+                    weeklyPctPerFiveHour: meter.weeklyPctPerFiveHour,
+                    nowMs
+                  })
+                : null;
 
               return (
                 <div className="meter" key={meter.label}>
@@ -154,6 +165,18 @@ export function QuotaRow({
                           title={t.row.paceTooltip(pacing.usedPct, pacing.elapsedPct)}
                         >
                           {paceLabel}
+                        </span>
+                      )}
+                      {burn && (
+                        <span
+                          className={`burn-chip tabular${burn.atRisk ? " is-risk" : ""}`}
+                          title={
+                            burn.atRisk
+                              ? `${t.row.burnTooltip(burn.windowsNeeded, burn.windowsAvailable, burn.weeklyRemainingPct)} — ${t.row.burnRisk}`
+                              : t.row.burnTooltip(burn.windowsNeeded, burn.windowsAvailable, burn.weeklyRemainingPct)
+                          }
+                        >
+                          {burn.label}
                         </span>
                       )}
                     </span>

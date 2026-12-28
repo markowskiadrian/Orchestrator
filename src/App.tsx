@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, Moon, PanelLeft, Plus, RefreshCw, Sun, X } from "lucide-react";
+import { ArrowUpCircle, Eye, EyeOff, Moon, PanelLeft, PictureInPicture2, Plus, RefreshCw, Sun, X } from "lucide-react";
 import type { AccountSortMode, ActiveView, OrchestratorState } from "../electron/core/types";
 import { AddAccountsModal } from "./components/AddAccountsModal";
 import { ProfileHeader } from "./components/ProfileHeader";
 import { QuotaRow } from "./components/QuotaRow";
+import { ResetForecastCard } from "./components/ResetForecastCard";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { formatEmail, formatPlan, isExhausted, remainingPct } from "./lib/format";
@@ -18,7 +19,12 @@ export function App() {
 
   useEffect(() => {
     void window.orchestrator.getState().then(setState);
-    return window.orchestrator.onStateChange(setState);
+    const unsubState = window.orchestrator.onStateChange(setState);
+    const unsubNav = window.orchestrator.onNavigateView(setView);
+    return () => {
+      unsubState();
+      unsubNav();
+    };
   }, []);
 
   useEffect(() => {
@@ -96,6 +102,35 @@ export function App() {
           <span className="toolbar__title">{t.views[view]}</span>
 
           <div className="toolbar__actions">
+            {(state.updateState.status === "available" || state.updateState.status === "downloaded") && (
+              <button
+                type="button"
+                className="btn btn--sm update-pill"
+                onClick={() => {
+                  if (state.updateState.status === "downloaded") {
+                    void window.orchestrator.installUpdate();
+                  } else {
+                    void window.orchestrator.downloadUpdate();
+                  }
+                }}
+              >
+                <ArrowUpCircle size={13} />
+                {state.updateState.status === "downloaded"
+                  ? t.settings.install
+                  : t.toolbar.updateReady(state.updateState.latestVersion ?? "")}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void window.orchestrator.toggleWidget()}
+              title={t.toolbar.widget}
+              aria-label={t.toolbar.widget}
+            >
+              <PictureInPicture2 size={15} strokeWidth={1.75} />
+            </button>
+
             <button
               type="button"
               className="icon-btn"
@@ -154,6 +189,14 @@ export function App() {
                 state={state}
                 nowMs={nowMs}
                 onRenameProfile={(profileName) => void window.orchestrator.updateSettings({ profileName })}
+              />
+            )}
+
+            {(view === "overview" || view === "codex") && state.settings.resetForecastEnabled && (
+              <ResetForecastCard
+                state={state}
+                nowMs={nowMs}
+                onRefresh={() => void window.orchestrator.refreshResetForecast()}
               />
             )}
 
@@ -231,7 +274,8 @@ export function App() {
                               resetAfterSeconds: secondary?.resetAfterSeconds ?? null,
                               baseColor: "var(--weekly)",
                               showPacing: true,
-                              windowSeconds: secondary?.limitWindowSeconds || 604_800
+                              windowSeconds: secondary?.limitWindowSeconds || 604_800,
+                              weeklyPctPerFiveHour: state.settings.weeklyPctPerFiveHour
                             }
                           ]}
                           primaryAction={
@@ -336,7 +380,8 @@ export function App() {
                               resetAt: secondary?.resetAt ?? null,
                               baseColor: "var(--weekly)",
                               showPacing: true,
-                              windowSeconds: secondary?.limitWindowSeconds || 604_800
+                              windowSeconds: secondary?.limitWindowSeconds || 604_800,
+                              weeklyPctPerFiveHour: state.settings.weeklyPctPerFiveHour
                             }
                           ]}
                           primaryAction={

@@ -130,6 +130,171 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
       </div>
 
       <div className="settings-group">
+        <h3>{t.settings.forecastSection}</h3>
+        <div className="panel">
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.forecastEnabled}</strong>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.resetForecastEnabled ? " is-on" : ""}`}
+              aria-pressed={settings.resetForecastEnabled}
+              onClick={() => onUpdateSettings({ resetForecastEnabled: !settings.resetForecastEnabled })}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.forecastAlerts}</strong>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.resetBurnAlertsEnabled ? " is-on" : ""}`}
+              aria-pressed={settings.resetBurnAlertsEnabled}
+              onClick={() => onUpdateSettings({ resetBurnAlertsEnabled: !settings.resetBurnAlertsEnabled })}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.forecastThreshold}</strong>
+            </div>
+            <input
+              type="number"
+              min={10}
+              max={90}
+              step={5}
+              value={settings.resetBurnThresholdPct}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) onUpdateSettings({ resetBurnThresholdPct: Math.max(10, Math.min(90, Math.round(v))) });
+              }}
+              style={{ width: 72 }}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.burnEstimate}</strong>
+              <span>{t.settings.burnEstimateSub}</span>
+            </div>
+            <input
+              type="number"
+              min={5}
+              max={50}
+              step={1}
+              value={settings.weeklyPctPerFiveHour}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) onUpdateSettings({ weeklyPctPerFiveHour: Math.max(5, Math.min(50, Math.round(v))) });
+              }}
+              style={{ width: 72 }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-group">
+        <h3>{t.settings.widgetSection}</h3>
+        <div className="panel">
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.widgetShow}</strong>
+            </div>
+            <button
+              type="button"
+              className={`toggle${state.widgetOpen ? " is-on" : ""}`}
+              aria-pressed={state.widgetOpen}
+              onClick={() => void window.orchestrator.toggleWidget()}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.widgetMode}</strong>
+            </div>
+            <div className="segmented">
+              <button
+                type="button"
+                className={settings.widgetMode === "compact" ? "is-selected" : ""}
+                onClick={() => void window.orchestrator.setWidgetMode("compact")}
+              >
+                {t.widget.compact}
+              </button>
+              <button
+                type="button"
+                className={settings.widgetMode === "advanced" ? "is-selected" : ""}
+                onClick={() => void window.orchestrator.setWidgetMode("advanced")}
+              >
+                {t.widget.advanced}
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.widgetTop}</strong>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.widgetAlwaysOnTop ? " is-on" : ""}`}
+              aria-pressed={settings.widgetAlwaysOnTop}
+              onClick={() => onUpdateSettings({ widgetAlwaysOnTop: !settings.widgetAlwaysOnTop })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-group">
+        <h3>{t.settings.updatesSection}</h3>
+        <div className="panel">
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.autoCheckUpdates}</strong>
+              <span>
+                {t.settings.currentVersion}: {state.updateState.currentVersion}
+                {state.updateState.status === "upToDate" ? ` · ${t.settings.upToDate}` : ""}
+                {state.updateState.status === "available" && state.updateState.latestVersion
+                  ? ` · ${t.settings.updateAvailable(state.updateState.latestVersion)}`
+                  : ""}
+                {state.updateState.status === "downloading" && state.updateState.progress !== null
+                  ? ` · ${state.updateState.progress}%`
+                  : ""}
+                {state.updateState.errorMessage ? ` · ${state.updateState.errorMessage}` : ""}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {state.updateState.status === "downloaded" ? (
+                <button type="button" className="btn btn--sm btn--primary" onClick={() => void window.orchestrator.installUpdate()}>
+                  {t.settings.install}
+                </button>
+              ) : state.updateState.status === "available" ? (
+                <button type="button" className="btn btn--sm btn--primary" onClick={() => void window.orchestrator.downloadUpdate()}>
+                  {state.updateState.canAutoInstall ? t.settings.download : t.settings.openRelease}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={state.updateState.status === "checking" || state.updateState.status === "downloading"}
+                  onClick={() => void window.orchestrator.checkForUpdates()}
+                >
+                  {state.updateState.status === "checking" ? t.settings.checking : t.settings.checkNow}
+                </button>
+              )}
+              <button
+                type="button"
+                className={`toggle${settings.autoCheckUpdates ? " is-on" : ""}`}
+                aria-pressed={settings.autoCheckUpdates}
+                onClick={() => onUpdateSettings({ autoCheckUpdates: !settings.autoCheckUpdates })}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-group">
         <h3>{t.settings.warmup}</h3>
         <div className="panel">
           <div className="settings-row">
