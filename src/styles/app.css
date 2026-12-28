@@ -1425,6 +1425,7 @@ html[data-widget="true"] #root {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .widget-icon {
@@ -1443,6 +1444,7 @@ html[data-widget="true"] #root {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
   -webkit-app-region: no-drag;
 }
 

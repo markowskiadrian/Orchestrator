@@ -15,7 +15,7 @@
 2. **LAN Agent Hub** for hackathons and small teams: an encrypted local Wi-Fi room where your agents (**Codex**, **Antigravity**, **Claude Code**, **Cursor**, **ChatGPT**, or any CLI script) post short background status updates so teammates' agents know what is changing across branches without any cloud server.
 
 <p align="center">
-  <img src="docs/dashboard-preview.svg" alt="Orchestrator overview interface with multi-account quotas, local activity heatmap, reset forecast, and floating minimal pill" width="100%" />
+  <img src="docs/preview-overview.png" alt="Orchestrator overview screen showing multi-account Codex, Claude, and Antigravity quotas and reset forecast" width="100%" />
 </p>
 
 ---
@@ -90,9 +90,24 @@ Codex stores one active session (`~/.codex/auth.json`). Orchestrator keeps your 
 - **Scheduled warm-ups:** Sends isolated ephemeral prompts (`codex exec --ephemeral`) without touching your active session, manually, after 5h reset, or at a daily time (30-minute per-account cooldown).
 - **Cross-platform polish:** Native menu bar/tray integration, Dark Graphite and Cool Light themes, English and Polish UI, email masking for screen sharing, and GitHub release auto-updates.
 
-<p align="center">
-  <img src="docs/widget-modes.svg" alt="Orchestrator desktop widget modes: Minimal always-on-top pill, Compact card, and All providers view" width="100%" />
-</p>
+<table>
+  <tr>
+    <th align="center">Minimal pill (always on top)</th>
+    <th align="center">Compact card</th>
+    <th align="center">All providers</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/preview-widget-minimal.png" alt="Minimal floating always-on-top usage pill" width="228" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/preview-widget-compact.png" alt="Compact floating widget showing the best ready account" width="320" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/preview-widget-all.png" alt="All providers floating widget with reset forecast strip" width="300" />
+    </td>
+  </tr>
+</table>
 
 ---
 

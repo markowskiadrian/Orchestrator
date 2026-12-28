@@ -73,7 +73,7 @@ const WARMUP_COOLDOWN_MS = 30 * 60_000;
 const WIDGET_RELOAD_THROTTLE_MS = 5_000;
 const WIDGET_SIZES: Record<WidgetMode, { width: number; height: number }> = {
   minimal: { width: 228, height: 40 },
-  compact: { width: 328, height: 176 },
+  compact: { width: 372, height: 176 },
   advanced: { width: 372, height: 488 }
 };
 
