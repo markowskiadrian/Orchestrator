@@ -732,8 +732,8 @@ async function startOAuth(options: {
       const who = accountDisplayName(upserted.account, settings.maskEmails);
       setError(
         isPl()
-          ? `Przeglądarka zalogowała istniejące konto (${who}) — zaktualizowano tokeny. Wyloguj się z chatgpt.com, aby dodać inne.`
-          : `Browser signed into existing account (${who}) — tokens updated. Sign out of chatgpt.com to add a different one.`
+          ? `Przeglądarka zalogowała istniejące konto (${who}) - zaktualizowano tokeny. Wyloguj się z chatgpt.com, aby dodać inne.`
+          : `Browser signed into existing account (${who}) - tokens updated. Sign out of chatgpt.com to add a different one.`
       );
     } else {
       const who = accountDisplayName(upserted.account, settings.maskEmails);
@@ -906,7 +906,7 @@ function updateTrayMenu(): void {
     const isCurrent = account.id === activeAccountId;
     const pct = account.cachedUsage?.primaryWindow
       ? `${Math.round(remainingPercent(account.cachedUsage.primaryWindow.usedPercent))}%`
-      : account.rawAuthJson ? "—" : "OAuth";
+      : account.rawAuthJson ? "-" : "OAuth";
     return {
       label: `${isCurrent ? "● " : ""}${accountDisplayName(account, settings.maskEmails)} (${pct})`,
       enabled: !isCurrent,
@@ -959,8 +959,8 @@ function applyWindowThemeOverlay(): void {
   const dark =
     settings.theme === "dark" || (settings.theme === "system" && nativeTheme.shouldUseDarkColors);
   mainWindow.setTitleBarOverlay({
-    color: dark ? "#111214" : "#fafafa",
-    symbolColor: dark ? "#e7e9eb" : "#202020",
+    color: dark ? "#111214" : "#f5f5f3",
+    symbolColor: dark ? "#e7e9eb" : "#1f2226",
     height: 48
   });
 }
@@ -975,13 +975,13 @@ function createMainWindow(): void {
     minWidth: 740,
     minHeight: 500,
     show: false,
-    backgroundColor: dark ? "#111214" : "#fafafa",
+    backgroundColor: dark ? "#111214" : "#f5f5f3",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
     ...(process.platform === "win32"
       ? {
           titleBarOverlay: {
-            color: dark ? "#111214" : "#fafafa",
-            symbolColor: dark ? "#e7e9eb" : "#202020",
+            color: dark ? "#111214" : "#f5f5f3",
+            symbolColor: dark ? "#e7e9eb" : "#1f2226",
             height: 48
           }
         }
@@ -1303,8 +1303,8 @@ function registerIpc(): void {
       return {
         installed: false,
         message: isPl()
-          ? "Nie znaleziono OrchestratorWidgets.app — uruchom npm run build:macos-widget."
-          : "OrchestratorWidgets.app not found — run npm run build:macos-widget."
+          ? "Nie znaleziono OrchestratorWidgets.app - uruchom npm run build:macos-widget."
+          : "OrchestratorWidgets.app not found - run npm run build:macos-widget."
       };
     }
     try {

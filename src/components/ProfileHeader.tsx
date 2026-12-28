@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
+import { computeTotalBurnedWindows } from "../../electron/core/burn-calc";
 import type { OrchestratorState } from "../../electron/core/types";
 import { formatCountdown, remainingPct } from "../lib/format";
 import { getStrings } from "../lib/i18n";
@@ -102,6 +103,13 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
     ? formatCountdown(state.nextScheduledCheck.date, null, nowMs, lang)
     : null;
 
+  const burned = computeTotalBurnedWindows({
+    accounts: state.accounts,
+    claudeAccounts: state.claudeAccounts,
+    antigravity: state.antigravity,
+    settings: state.settings
+  });
+
   return (
     <section className="profile-card">
       <div ref={fieldRef} className="profile-digits" aria-hidden="true">
@@ -156,6 +164,9 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
             ) : (
               <span>· {t.profile.noData}</span>
             )}
+            {burned.sampleCount > 0 && (
+              <span title={t.profile.burnedTooltip}>· {burned.label} {t.profile.burned}</span>
+            )}
             {nextReset && <span>· {t.profile.nextReset} {nextReset}</span>}
           </div>
         </div>
@@ -164,23 +175,20 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
       <div className="provider-pills">
         {state.accounts.length > 0 && (
           <span className="provider-pill tabular">
-            <span className="dot dot--codex" />
             Codex
-            <strong>{activeCodexPct !== null ? `${activeCodexPct}%` : "—"}</strong>
+            <strong>{activeCodexPct !== null ? `${activeCodexPct}%` : "-"}</strong>
           </span>
         )}
         {state.claudeAccounts.length > 0 && (
           <span className="provider-pill tabular">
-            <span className="dot dot--claude" />
             Claude
-            <strong>{activeClaudePct !== null ? `${activeClaudePct}%` : "—"}</strong>
+            <strong>{activeClaudePct !== null ? `${activeClaudePct}%` : "-"}</strong>
           </span>
         )}
         {state.antigravity.status === "connected" && (
           <span className="provider-pill tabular">
-            <span className="dot dot--antigravity" />
             Antigravity
-            <strong>{agGemini5h !== null ? `${Math.round(agGemini5h)}%` : "—"}</strong>
+            <strong>{agGemini5h !== null ? `${Math.round(agGemini5h)}%` : "-"}</strong>
           </span>
         )}
       </div>

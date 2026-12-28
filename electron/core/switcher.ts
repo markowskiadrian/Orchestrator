@@ -89,7 +89,7 @@ export function switchToAccount(
     throw new Error("Nie znaleziono wybranego konta.");
   }
   if (!target.rawAuthJson) {
-    throw new Error("To konto nie jest jeszcze zalogowane — użyj Zaloguj OAuth.");
+    throw new Error("To konto nie jest jeszcze zalogowane - użyj Zaloguj OAuth.");
   }
   writeFileSecureAtomic(authPath, target.rawAuthJson);
   return synced.accounts;

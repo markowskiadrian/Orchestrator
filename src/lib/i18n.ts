@@ -26,6 +26,8 @@ const en = {
   profile: {
     avgLeft: "avg left",
     avgUsed: "avg used",
+    burned: "burned",
+    burnedTooltip: "Estimated total full 5h windows used across all linked weekly pools.",
     accounts: "accounts",
     nextReset: "next reset",
     noData: "No usage data yet",
@@ -78,13 +80,13 @@ const en = {
       unlikely: "Unlikely soon",
       possible: "Possible",
       likely: "Quite likely",
-      veryLikely: "Very likely — burn now"
+      veryLikely: "Very likely - burn now"
     },
     likelihoodHint: {
-      unlikely: "Low reset chance in the next 24h — normal usage pace is fine.",
-      possible: "Moderate chance within 24–48h — keep an eye on remaining weekly quota.",
-      likely: "Reset is quite likely (≥40%) — good time to burn remaining quota.",
-      veryLikely: "High probability or active signal — prioritize burning unused quota now."
+      unlikely: "Low reset chance in the next 24h - normal usage pace is fine.",
+      possible: "Moderate chance within 24-48h - keep an eye on remaining weekly quota.",
+      likely: "Reset is quite likely (≥40%) - good time to burn remaining quota.",
+      veryLikely: "High probability or active signal - prioritize burning unused quota now."
     }
   },
   widget: {
@@ -222,6 +224,8 @@ const pl: typeof en = {
   profile: {
     avgLeft: "śr. zapas",
     avgUsed: "śr. zużycie",
+    burned: "przepalone",
+    burnedTooltip: "Szacowana łączna liczba pełnych okien 5h zużytych we wszystkich tygodniowych limitach.",
     accounts: "kont",
     nextReset: "najbliższy reset",
     noData: "Brak odczytów",
@@ -274,13 +278,13 @@ const pl: typeof en = {
       unlikely: "Mało prawdopodobny",
       possible: "Możliwy",
       likely: "Całkiem możliwy",
-      veryLikely: "Bardzo możliwy — przepalaj"
+      veryLikely: "Bardzo możliwy - przepalaj"
     },
     likelihoodHint: {
-      unlikely: "Niska szansa resetu w 24h — korzystaj w normalnym tempie.",
-      possible: "Umiarkowana szansa w 24–48h — miej oko na tygodniowy zapas.",
-      likely: "Reset jest całkiem możliwy (≥40%) — dobry moment, by zużyć zapas.",
-      veryLikely: "Wysokie prawdopodobieństwo lub aktywny sygnał — przepalaj niewykorzystany limit."
+      unlikely: "Niska szansa resetu w 24h - korzystaj w normalnym tempie.",
+      possible: "Umiarkowana szansa w 24-48h - miej oko na tygodniowy zapas.",
+      likely: "Reset jest całkiem możliwy (≥40%) - dobry moment, by zużyć zapas.",
+      veryLikely: "Wysokie prawdopodobieństwo lub aktywny sygnał - przepalaj niewykorzystany limit."
     }
   },
   widget: {

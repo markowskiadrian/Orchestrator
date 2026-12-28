@@ -21,12 +21,6 @@ import type { OrchestratorState, WidgetProviderFilter } from "../../electron/cor
 import { formatCountdown, quotaBarColor } from "../lib/format";
 import { getStrings } from "../lib/i18n";
 
-const PROVIDER_MONOGRAM: Record<"codex" | "claude" | "antigravity", string> = {
-  codex: "Cx",
-  claude: "Cl",
-  antigravity: "Ag"
-};
-
 const PROVIDER_NAME: Record<"codex" | "claude" | "antigravity", string> = {
   codex: "Codex",
   claude: "Claude",
@@ -36,9 +30,7 @@ const PROVIDER_NAME: Record<"codex" | "claude" | "antigravity", string> = {
 function ProviderBadge({ provider }: { provider: "codex" | "claude" | "antigravity" }) {
   return (
     <span className={`widget-provider-badge widget-provider-badge--${provider}`}>
-      <span className={`dot dot--${provider}`} />
-      <span>{PROVIDER_MONOGRAM[provider]}</span>
-      <span className="widget-provider-badge__name">{PROVIDER_NAME[provider]}</span>
+      <span>{PROVIDER_NAME[provider]}</span>
     </span>
   );
 }
@@ -87,9 +79,9 @@ export function WidgetApp() {
 
   const filterOptions: Array<{ id: WidgetProviderFilter; label: string }> = [
     { id: "all", label: t.widget.allProviders },
-    { id: "codex", label: "Cx" },
-    { id: "claude", label: "Cl" },
-    { id: "antigravity", label: "Ag" }
+    { id: "codex", label: "CX" },
+    { id: "claude", label: "CC" },
+    { id: "antigravity", label: "AGY" }
   ];
 
   const showCodex = filter === "all" || filter === "codex";
@@ -382,7 +374,7 @@ function WidgetMeter({
           {reset && <span className="meter__reset tabular">{reset}</span>}
         </span>
         <span className="meter__pct tabular" style={{ fontSize: 11 }}>
-          {pct !== null ? `${Math.round(pct)}%` : "—"}
+          {pct !== null ? `${Math.round(pct)}%` : "-"}
         </span>
       </div>
       <div className="meter__track" style={{ height: 4 }}>

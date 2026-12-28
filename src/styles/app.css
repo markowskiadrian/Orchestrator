@@ -108,15 +108,16 @@ select:focus-visible {
 }
 
 .provider-monogram {
-  width: 20px;
+  min-width: 24px;
   height: 20px;
+  padding: 0 4px;
   flex: none;
   display: grid;
   place-items: center;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: var(--bg-well);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--ink-soft);
@@ -614,7 +615,6 @@ select:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-left: 14px;
 }
 
 .dot {
@@ -677,7 +677,7 @@ select:focus-visible {
   border-color: transparent;
 }
 
-/* Compact Dual Meters — keep 5h and 7d tracks strictly aligned on the same baseline */
+/* Compact Dual Meters - keep 5h and 7d tracks strictly aligned on the same baseline */
 .meter-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1248,18 +1248,16 @@ input[type="number"] {
 }
 
 .forecast-card--possible {
-  border-left: 3px solid var(--antigravity);
+  border-color: color-mix(in srgb, var(--antigravity) 32%, var(--line));
 }
 
 .forecast-card--likely {
   border-color: color-mix(in srgb, var(--warning) 42%, var(--line));
-  border-left: 3px solid var(--warning);
   background: color-mix(in srgb, var(--warning-soft) 45%, var(--bg-surface));
 }
 
 .forecast-card--veryLikely {
   border-color: color-mix(in srgb, var(--danger) 48%, var(--line));
-  border-left: 3px solid var(--danger);
   background: color-mix(in srgb, var(--danger-soft) 50%, var(--bg-surface));
 }
 

@@ -109,7 +109,7 @@ export interface CodexAccount {
   label: string;
   email: string;
   accountId: string;
-  /** ChatGPT user id — distinguishes members of the same Team workspace (which share accountId). */
+  /** ChatGPT user id - distinguishes members of the same Team workspace (which share accountId). */
   userId: string;
   planType: string;
   subscriptionUntil: string | null;

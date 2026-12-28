@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   computePoolBurnWindows,
+  computeTotalBurnedWindows,
   computeWeeklyBurnWindows,
   getAntigravityPctPerFiveHour
 } from "../electron/core/burn-calc";
-import type { CodexAccount } from "../electron/core/types";
+import type { AntigravitySnapshot, CodexAccount } from "../electron/core/types";
 
 describe("burn-calc", () => {
   const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -98,5 +99,66 @@ describe("burn-calc", () => {
     });
     expect(claudeGpt?.windowsNeeded).toBe(2);
     expect(claudeGpt?.label).toBe("~2×5h");
+  });
+
+  it("computes total burned 5h windows across Codex, Claude, and Antigravity", () => {
+    const codexAcc: CodexAccount = {
+      id: "cx1",
+      label: "cx",
+      email: "cx@example.test",
+      accountId: "ws",
+      userId: "u1",
+      planType: "team",
+      subscriptionUntil: null,
+      rawAuthJson: "{}",
+      warmupEnabled: true,
+      lastWarmupAt: null,
+      lastWarmupStatus: null,
+      cachedUsage: {
+        planType: "team",
+        allowed: true,
+        limitReached: false,
+        additionalLimits: [],
+        fetchedAt: new Date(nowMs).toISOString(),
+        primaryWindow: null,
+        secondaryWindow: { usedPercent: 32, limitWindowSeconds: 604800, resetAfterSeconds: null, resetAt: null }
+      },
+      addedAt: new Date(nowMs).toISOString()
+    };
+
+    const antigravity: AntigravitySnapshot = {
+      status: "connected",
+      description: null,
+      groups: [
+        {
+          name: "Gemini",
+          description: null,
+          buckets: [{ id: "g7", label: "7d", window: "weekly", remainingPercent: 50, resetAt: null, resetLabel: null, description: null }]
+        },
+        {
+          name: "Claude / GPT",
+          description: null,
+          buckets: [{ id: "c7", label: "7d", window: "weekly", remainingPercent: 50, resetAt: null, resetLabel: null, description: null }]
+        }
+      ],
+      rawOutput: null,
+      errorMessage: null,
+      fetchedAt: new Date(nowMs).toISOString()
+    };
+
+    const res = computeTotalBurnedWindows({
+      accounts: [codexAcc],
+      claudeAccounts: [],
+      antigravity,
+      settings: {
+        weeklyPctPerFiveHour: 16,
+        antigravityGeminiPctPerFiveHour: 25,
+        antigravityClaudePctPerFiveHour: 50
+      }
+    });
+    // 32/16 = 2.0 (Codex) + 50/25 = 2.0 (Gemini) + 50/50 = 1.0 (Claude / GPT) = 5.0
+    expect(res.sampleCount).toBe(3);
+    expect(res.totalBurned).toBe(5);
+    expect(res.label).toBe("~5×5h");
   });
 });

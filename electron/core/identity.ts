@@ -3,8 +3,8 @@ import type { CodexAccount } from "./types";
 
 /**
  * Who a set of Codex credentials belongs to.
- * `accountId` is the ChatGPT workspace id — shared by every member of a Team/Business
- * workspace — so a person is identified by `userId` (or email) scoped to that workspace.
+ * `accountId` is the ChatGPT workspace id - shared by every member of a Team/Business
+ * workspace - so a person is identified by `userId` (or email) scoped to that workspace.
  */
 export interface AccountIdentity {
   accountId: string | null;

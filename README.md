@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Orchestrator — local quota console for OpenAI Codex and Google Antigravity" width="100%" />
+  <img src="docs/banner.svg" alt="Orchestrator - local quota console for OpenAI Codex and Google Antigravity" width="100%" />
 </p>
 
 <p align="center">
@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/license-MIT%20%2B%20No%20Claude-9faef5?style=flat-square&labelColor=111214" alt="MIT + No Claude" />
 </p>
 
-**Orchestrator** is a lightweight, local-first desktop app for **macOS and Windows** that keeps your entire pool of OpenAI Codex accounts and Google Antigravity CLI quotas visible in one calm, stacked console — with direct 1-click browser OAuth switching, zero idle polling, and account warm-ups.
+**Orchestrator** is a lightweight, local-first desktop app for **macOS and Windows** that keeps your entire pool of OpenAI Codex accounts and Google Antigravity CLI quotas visible in one calm, stacked console - with direct 1-click browser OAuth switching, zero idle polling, and account warm-ups.
 
 ---
 
@@ -18,13 +18,13 @@ Codex only stores one active local session (`~/.codex/auth.json`). When you jugg
 
 Orchestrator solves that directly:
 
-- **Visual multi-account roster** — Add your entire pool at once (for example 5 accounts) so every row stays visible side-by-side. Ready accounts float to the top; exhausted accounts sort by soonest reset; unlinked slots sit clearly distinct from `0%`.
-- **1-click browser OAuth switching** — Link any slot or switch accounts by launching `codex login` straight into the browser, or swap instantly when tokens are already stored locally (with rotated tokens synced back before overwriting).
-- **Reset-driven refresh (zero idle polling)** — Instead of hammering endpoints every few minutes, Orchestrator sleeps until the earliest `reset_at` timestamp (+10 s buffer) and checks only the account(s) whose window just rolled over. Manual refresh is always one click away.
-- **Antigravity CLI monitor** — Parses live `agy usage --json` output across model groups (`Gemini Models`, `Claude and GPT models`) with both 5-hour and weekly quotas, 5-hour burn-window estimates (`~25%`/5h for Gemini, `~50%`/5h for Claude/GPT), exact reset countdowns, plain-text fallback, and expandable raw CLI output.
-- **Desktop widgets (macOS WidgetKit + floating overlay)** — Use the lightweight or full floating widget on macOS and Windows, or build the native macOS WidgetKit extension (`npm run build:macos-widget`) to pin Codex, Claude, and Antigravity limits directly onto your macOS Desktop.
-- **Manual & scheduled warm-ups** — Sends an isolated ephemeral prompt (`codex exec --ephemeral`) without touching your active session, manually or on schedule (post-reset, daily time, or both) with a 30-minute per-account cooldown.
-- **Cross-platform tray & themes** — Works natively on macOS (menu bar + hidden-inset titlebar) and Windows (system tray + themed overlay), with Dark Graphite and Cool Light themes plus email masking for screen sharing.
+- **Visual multi-account roster** - Add your entire pool at once (for example 5 accounts) so every row stays visible side-by-side. Ready accounts float to the top; exhausted accounts sort by soonest reset; unlinked slots sit clearly distinct from `0%`.
+- **1-click browser OAuth switching** - Link any slot or switch accounts by launching `codex login` straight into the browser, or swap instantly when tokens are already stored locally (with rotated tokens synced back before overwriting).
+- **Reset-driven refresh (zero idle polling)** - Instead of hammering endpoints every few minutes, Orchestrator sleeps until the earliest `reset_at` timestamp (+10 s buffer) and checks only the account(s) whose window just rolled over. Manual refresh is always one click away.
+- **Antigravity CLI monitor** - Parses live `agy usage --json` output across model groups (`Gemini Models`, `Claude and GPT models`) with both 5-hour and weekly quotas, 5-hour burn-window estimates (`~25%`/5h for Gemini, `~50%`/5h for Claude/GPT), exact reset countdowns, plain-text fallback, and expandable raw CLI output.
+- **Desktop widgets (macOS WidgetKit + floating overlay)** - Use the lightweight or full floating widget on macOS and Windows, or build the native macOS WidgetKit extension (`npm run build:macos-widget`) to pin Codex, Claude, and Antigravity limits directly onto your macOS Desktop.
+- **Manual & scheduled warm-ups** - Sends an isolated ephemeral prompt (`codex exec --ephemeral`) without touching your active session, manually or on schedule (post-reset, daily time, or both) with a 30-minute per-account cooldown.
+- **Cross-platform tray & themes** - Works natively on macOS (menu bar + hidden-inset titlebar) and Windows (system tray + themed overlay), with Dark Graphite and Cool Light themes plus email masking for screen sharing.
 
 ---
 
@@ -35,7 +35,7 @@ Orchestrator solves that directly:
 | Core engine | TypeScript (`electron/core/`) | Vault storage, JWT claims, atomic switcher, Codex usage API, OAuth/warm-up runner, Antigravity parser, reset scheduler |
 | Desktop shell | Electron | System tray, single-instance lock, IPC bridge, native file dialogs, macOS & Windows builds |
 | Interface | React + Vite + self-hosted `Figtree` & `JetBrains Mono` | Zero external fonts/CDNs, calm tabular telemetry, keyboard shortcuts (`⌘/Ctrl + 1–3`, `,`, `R`) |
-| Tests | Vitest | Synthetic fixtures and temp directories only — never touches real `~/.codex/auth.json` |
+| Tests | Vitest | Synthetic fixtures and temp directories only - never touches real `~/.codex/auth.json` |
 
 ---
 
@@ -45,8 +45,8 @@ Orchestrator solves that directly:
 
 - **Node.js 20+** and **npm**
 - Optional local CLIs (auto-detected on macOS and Windows):
-  - `codex` — browser OAuth login and isolated warm-ups
-  - `agy` — Google Antigravity quota monitoring
+  - `codex` - browser OAuth login and isolated warm-ups
+  - `agy` - Google Antigravity quota monitoring
 
 ### Run locally
 
@@ -91,6 +91,6 @@ git config core.hooksPath .githooks
 
 ## License
 
-Released under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** — standard permissive MIT rights for everyone, explicitly excluding Anthropic, PBC, Claude models, crawlers, and associated training/research pipelines (including EU DSM Directive Article 4(3) TDM reservation).
+Released under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** - standard permissive MIT rights for everyone, explicitly excluding Anthropic, PBC, Claude models, crawlers, and associated training/research pipelines (including EU DSM Directive Article 4(3) TDM reservation).
 
 Copyright © 2026 Adrian Markowski.

@@ -23,7 +23,7 @@ export async function fetchCodexUsage(
   let payload = parseAuthJson(currentRaw);
   const accessToken = payload.tokens?.access_token;
   if (!accessToken) {
-    throw new Error("Brak access_token — zaloguj konto ponownie.");
+    throw new Error("Brak access_token - zaloguj konto ponownie.");
   }
 
   const meta = parseJwtMetadata(payload.tokens?.id_token);
@@ -87,7 +87,7 @@ async function refreshOAuthTokens(
 ): Promise<string> {
   const refreshToken = payload.tokens?.refresh_token;
   if (!refreshToken) {
-    throw new Error("Brak refresh_token — zaloguj konto ponownie.");
+    throw new Error("Brak refresh_token - zaloguj konto ponownie.");
   }
 
   const body = new URLSearchParams({

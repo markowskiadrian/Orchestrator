@@ -24,9 +24,9 @@ export function Sidebar({ currentView, collapsed, state, onSelect }: SidebarProp
 
   const navItems: NavItem[] = [
     { id: "overview", label: t.views.overview, icon: LayoutGrid, kbd: "1" },
-    { id: "codex", label: t.views.codex, monogram: "Cx", tone: "codex", kbd: "2" },
-    { id: "claude", label: t.views.claude, monogram: "Cl", tone: "claude", kbd: "3" },
-    { id: "antigravity", label: t.views.antigravity, monogram: "Ag", tone: "antigravity", kbd: "4" },
+    { id: "codex", label: t.views.codex, monogram: "CX", tone: "codex", kbd: "2" },
+    { id: "claude", label: t.views.claude, monogram: "CC", tone: "claude", kbd: "3" },
+    { id: "antigravity", label: t.views.antigravity, monogram: "AGY", tone: "antigravity", kbd: "4" },
     { id: "settings", label: t.views.settings, icon: Settings, kbd: "," }
   ];
 

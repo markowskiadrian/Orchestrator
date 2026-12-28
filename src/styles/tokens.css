@@ -81,42 +81,42 @@ html[data-theme="dark"] {
 
 html[data-theme="light"] {
   color-scheme: light;
-  --bg-canvas: #fafafa;
-  --bg-sidebar: #f1f1ef;
-  --bg-sidebar-hover: #e6e6e4;
-  --bg-toolbar: rgba(250, 250, 250, 0.9);
-  --bg-surface: #ffffff;
-  --bg-raised: #f4f4f2;
-  --bg-well: #efefef;
-  --bg-track: #e2e2df;
-  --bg-active-row: rgba(36, 111, 85, 0.06);
+  --bg-canvas: #f5f5f3;
+  --bg-sidebar: #ededeb;
+  --bg-sidebar-hover: #e4e4e1;
+  --bg-toolbar: rgba(245, 245, 243, 0.92);
+  --bg-surface: #fbfbfa;
+  --bg-raised: #f1f1ee;
+  --bg-well: #f0f0ed;
+  --bg-track: #dfdfd9;
+  --bg-active-row: rgba(46, 125, 99, 0.055);
 
-  --ink-strong: #1e1e1e;
-  --ink-body: #3e3e3d;
-  --ink-soft: #6a6a68;
-  --ink-faint: #8a8a88;
+  --ink-strong: #1f2226;
+  --ink-body: #3d4248;
+  --ink-soft: #636971;
+  --ink-faint: #868c94;
 
-  --line: #e7e7e5;
-  --line-strong: #d2d2cf;
+  --line: rgba(31, 34, 38, 0.085);
+  --line-strong: rgba(31, 34, 38, 0.145);
 
-  --accent: #246f55;
-  --accent-soft: #e6f2ed;
-  --accent-line: rgba(36, 111, 85, 0.26);
+  --accent: #2e7d63;
+  --accent-soft: rgba(46, 125, 99, 0.10);
+  --accent-line: rgba(46, 125, 99, 0.24);
   --on-accent: #ffffff;
 
-  --weekly: #585ac2;
-  --claude: #b66235;
-  --claude-soft: rgba(182, 98, 53, 0.1);
-  --antigravity: #168b80;
-  --antigravity-soft: rgba(22, 139, 128, 0.1);
+  --weekly: #5f6aa8;
+  --claude: #9e6347;
+  --claude-soft: rgba(158, 99, 71, 0.10);
+  --antigravity: #6c639e;
+  --antigravity-soft: rgba(108, 99, 158, 0.10);
 
-  --warning: #b86711;
-  --warning-soft: rgba(184, 103, 17, 0.1);
-  --danger: #a6322b;
-  --danger-soft: rgba(166, 50, 43, 0.08);
+  --warning: #9c6b2d;
+  --warning-soft: rgba(156, 107, 45, 0.11);
+  --danger: #a84b44;
+  --danger-soft: rgba(168, 75, 68, 0.10);
 
-  --btn-primary-bg: #202020;
-  --btn-primary-ink: #ffffff;
-  --shadow-panel: 0 2px 3px rgba(0, 0, 0, 0.02), 0 8px 22px rgba(0, 0, 0, 0.03);
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --btn-primary-bg: #26292e;
+  --btn-primary-ink: #f8f8f6;
+  --shadow-panel: 0 2px 4px rgba(31, 34, 38, 0.025), 0 8px 20px rgba(31, 34, 38, 0.03);
+  --shadow-control: 0 1px 2px rgba(31, 34, 38, 0.06);
 }

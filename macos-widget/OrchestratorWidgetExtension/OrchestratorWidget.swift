@@ -11,9 +11,9 @@ enum ProviderFilterOption: String, AppEnum {
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Provider")
     static var caseDisplayRepresentations: [ProviderFilterOption: DisplayRepresentation] = [
         .all: "All Providers",
-        .codex: "Codex (Cx)",
-        .claude: "Claude (Cl)",
-        .antigravity: "Antigravity (Ag)"
+        .codex: "Codex (CX)",
+        .claude: "Claude (CC)",
+        .antigravity: "Antigravity (AGY)"
     ]
 }
 
@@ -153,9 +153,9 @@ private enum Palette {
 
     static func providerMonogram(_ provider: String) -> String {
         switch provider {
-        case "claude": return "Cl"
-        case "antigravity": return "Ag"
-        default: return "Cx"
+        case "claude": return "CC"
+        case "antigravity": return "AGY"
+        default: return "CX"
         }
     }
 
@@ -347,24 +347,27 @@ struct OrchestratorWidgetEntryView: View {
     }
 
     private func largeView(_ payload: WidgetSnapshotPayload) -> some View {
-        let items = Array(WidgetSnapshotStore.filteredItems(payload, filter: entry.filter).prefix(7))
+        let allItems = WidgetSnapshotStore.filteredItems(payload, filter: entry.filter)
+        let maxVisible = allItems.count > 7 ? 6 : 7
+        let items = Array(allItems.prefix(maxVisible))
+        let overflowCount = max(0, allItems.count - items.count)
         let pl = payload.language == "pl"
 
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up.fill")
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(Palette.codex)
                 Text("Orchestrator")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                 Spacer()
                 if payload.forecast.status == "ok", let p24 = payload.forecast.prob24h {
                     let c = Palette.tierColor(payload.forecast.likelihoodTier)
                     Text("\(Palette.tierLabel(payload.forecast.likelihoodTier, lang: payload.language)) · \(p24)%")
-                        .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(c.opacity(0.18), in: Capsule())
+                        .padding(.vertical, 1.5)
+                        .background(c.opacity(0.16), in: Capsule())
                         .foregroundStyle(c)
                 }
             }
@@ -376,35 +379,43 @@ struct OrchestratorWidgetEntryView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {
-                ForEach(items) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            ProviderPill(provider: item.provider, name: item.providerName, compact: true)
-                            Text(item.title)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 4)
-                            if let burn = item.burnLabel {
-                                Text(burn)
-                                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background((item.burnAtRisk ? Palette.warning : Color.secondary).opacity(0.16), in: Capsule())
-                                    .foregroundStyle(item.burnAtRisk ? Palette.warning : .secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                ProviderPill(provider: item.provider, name: item.providerName, compact: false)
+                                    .fixedSize()
+                                Text(item.title)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                if let burn = item.burnLabel {
+                                    Text(burn)
+                                        .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background((item.burnAtRisk ? Palette.warning : Color.secondary).opacity(0.15), in: Capsule())
+                                        .foregroundStyle(item.burnAtRisk ? Palette.warning : .secondary)
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                MiniBar(label: "5h", pct: item.primaryPct, color: Palette.providerColor(item.provider))
+                                if entry.showWeekly {
+                                    MiniBar(label: "7d", pct: item.weeklyPct, color: Palette.weekly)
+                                }
                             }
                         }
-                        HStack(spacing: 8) {
-                            MiniBar(label: "5h", pct: item.primaryPct, color: Palette.providerColor(item.provider))
-                            if entry.showWeekly {
-                                MiniBar(label: "7d", pct: item.weeklyPct, color: Palette.weekly)
-                            }
+                        .padding(.vertical, 1)
+                        if item.id != items.last?.id {
+                            Divider().opacity(0.3)
                         }
                     }
-                    .padding(.vertical, 2)
-                    if item.id != items.last?.id {
-                        Divider().opacity(0.35)
-                    }
+                }
+                if overflowCount > 0 {
+                    Text(pl ? "+\(overflowCount) więcej w aplikacji" : "+\(overflowCount) more in Orchestrator")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
                 }
             }
             Spacer(minLength: 0)
@@ -420,17 +431,12 @@ private struct ProviderPill: View {
 
     var body: some View {
         let color = Palette.providerColor(provider)
-        HStack(spacing: 3) {
-            Circle()
-                .fill(color)
-                .frame(width: 5, height: 5)
-            Text(compact ? Palette.providerMonogram(provider) : "\(Palette.providerMonogram(provider)) \(name)")
-                .font(.system(size: 9.5, weight: .bold))
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(color.opacity(0.16), in: Capsule())
-        .foregroundStyle(color)
+        Text(compact ? Palette.providerMonogram(provider) : name)
+            .font(.system(size: 9, weight: .bold))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(0.15), in: Capsule())
+            .foregroundStyle(color)
     }
 }
 
@@ -508,7 +514,7 @@ private struct CompactMeter: View {
                         .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(burnAtRisk ? Palette.warning : .secondary)
                 }
-                Text(pct != nil ? "\(pct!)%" : "—")
+                Text(pct != nil ? "\(pct!)%" : "-")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(fill)
             }
@@ -551,7 +557,7 @@ private struct MiniBar: View {
                 }
             }
             .frame(height: 4)
-            Text(pct != nil ? "\(pct!)%" : "—")
+            Text(pct != nil ? "\(pct!)%" : "-")
                 .font(.system(size: 9, weight: .semibold).monospacedDigit())
                 .foregroundStyle(fill)
                 .frame(width: 28, alignment: .trailing)

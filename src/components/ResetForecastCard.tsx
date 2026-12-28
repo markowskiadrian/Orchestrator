@@ -64,9 +64,9 @@ export function ResetForecastCard({ state, nowMs, onRefresh }: Props) {
     if (resetForecast.estimatedNextStartAt) {
       const time = formatTimeShort(resetForecast.estimatedNextStartAt, lang);
       const cd = formatCountdown(resetForecast.estimatedNextStartAt, null, nowMs, lang);
-      return cd ? `${time} (${cd})` : time ?? "—";
+      return cd ? `${time} (${cd})` : time ?? "-";
     }
-    return resetForecast.typicalWindow?.label ?? "—";
+    return resetForecast.typicalWindow?.label ?? "-";
   })();
 
   const p24 = burnReminder.effectiveProb24h;
@@ -76,7 +76,6 @@ export function ResetForecastCard({ state, nowMs, onRefresh }: Props) {
     <section className={`forecast-card forecast-card--${tier}`}>
       <div className="forecast-card__head">
         <div className="forecast-card__title">
-          <span className={tierMeta.dotClass} />
           <strong>{t.forecast.title}</strong>
           {resetForecast.status === "ok" && (
             <span className={tierMeta.pillClass}>
@@ -112,11 +111,11 @@ export function ResetForecastCard({ state, nowMs, onRefresh }: Props) {
       <div className="forecast-card__metrics tabular">
         <div className={`forecast-metric${metricTierClass(p24, "24h")}`}>
           <span>{t.forecast.prob24h}</span>
-          <strong>{p24 !== null ? `${p24}%` : "—"}</strong>
+          <strong>{p24 !== null ? `${p24}%` : "-"}</strong>
         </div>
         <div className={`forecast-metric${metricTierClass(p48, "48h")}`}>
           <span>{t.forecast.prob48h}</span>
-          <strong>{p48 !== null ? `${p48}%` : "—"}</strong>
+          <strong>{p48 !== null ? `${p48}%` : "-"}</strong>
         </div>
         <div className="forecast-metric forecast-metric--wide">
           <span>{t.forecast.estWindow}</span>

@@ -1,4 +1,4 @@
-import type { AppSettings, CodexAccount } from "./types";
+import type { AntigravitySnapshot, AppSettings, ClaudeAccount, CodexAccount } from "./types";
 import { remainingPercent } from "./ordering";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
@@ -97,5 +97,59 @@ export function computePoolBurnWindows(
     totalNeeded: Math.round(total * 10) / 10,
     atRiskCount,
     accountCount
+  };
+}
+
+/**
+ * Estimates total full 5-hour windows already consumed across linked Codex, Claude, and Antigravity weekly pools.
+ */
+export function computeTotalBurnedWindows(params: {
+  accounts: CodexAccount[];
+  claudeAccounts: ClaudeAccount[];
+  antigravity: AntigravitySnapshot;
+  settings: Pick<
+    AppSettings,
+    "weeklyPctPerFiveHour" | "antigravityGeminiPctPerFiveHour" | "antigravityClaudePctPerFiveHour"
+  >;
+}): { totalBurned: number; sampleCount: number; label: string } {
+  const { accounts, claudeAccounts, antigravity, settings } = params;
+  const codexPctPerWindow = Math.max(5, Math.min(100, settings.weeklyPctPerFiveHour || 16));
+  let total = 0;
+  let sampleCount = 0;
+
+  for (const account of accounts) {
+    if (!account.rawAuthJson || !account.cachedUsage?.secondaryWindow) continue;
+    const used = Math.max(0, Math.min(100, account.cachedUsage.secondaryWindow.usedPercent));
+    total += used / codexPctPerWindow;
+    sampleCount += 1;
+  }
+
+  for (const account of claudeAccounts) {
+    if (!account.rawCredentialsJson || !account.cachedUsage?.secondaryWindow) continue;
+    const used = Math.max(0, Math.min(100, account.cachedUsage.secondaryWindow.usedPercent));
+    total += used / codexPctPerWindow;
+    sampleCount += 1;
+  }
+
+  if (antigravity.status === "connected") {
+    for (const group of antigravity.groups) {
+      const weekly = group.buckets.find((b) => b.window === "weekly");
+      if (!weekly || weekly.remainingPercent === null || !Number.isFinite(weekly.remainingPercent)) continue;
+      const pctPerWindow = Math.max(5, Math.min(100, getAntigravityPctPerFiveHour(group.name, settings)));
+      const used = Math.max(0, Math.min(100, 100 - weekly.remainingPercent));
+      total += used / pctPerWindow;
+      sampleCount += 1;
+    }
+  }
+
+  const totalBurned = Math.round(total * 10) / 10;
+  const formatted = Number.isInteger(totalBurned) || Math.abs(totalBurned - Math.round(totalBurned)) < 0.05
+    ? `${Math.round(totalBurned)}`
+    : totalBurned.toFixed(1);
+
+  return {
+    totalBurned,
+    sampleCount,
+    label: `~${formatted}×5h`
   };
 }

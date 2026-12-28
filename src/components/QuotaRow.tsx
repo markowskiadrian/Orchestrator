@@ -38,7 +38,7 @@ export type BadgeIconKind = "active" | "oauth" | "limit" | "warn" | "error";
 
 interface QuotaRowProps {
   lang: AppLanguage;
-  dotClass: string;
+  dotClass?: string;
   title: string;
   subtitle?: string | null;
   badge?: {
@@ -104,7 +104,6 @@ function renderBadgeIcon(icon?: BadgeIconKind) {
 
 export function QuotaRow({
   lang,
-  dotClass,
   title,
   subtitle,
   badge,
@@ -228,7 +227,6 @@ export function QuotaRow({
     <div className={`quota-row${isActive ? " quota-row--active" : ""}`}>
       <div className="quota-row__id">
         <div className="quota-row__title">
-          <span className={dotClass} />
           {editing ? (
             <input
               type="text"
@@ -279,7 +277,7 @@ export function QuotaRow({
                       className="meter__pct tabular"
                       style={{ color: pct !== null ? quotaBarColor(pct, "var(--ink-strong)") : "var(--ink-faint)" }}
                     >
-                      {pct !== null ? `${Math.round(pct)}%` : "—"}
+                      {pct !== null ? `${Math.round(pct)}%` : "-"}
                     </span>
                   </div>
 
@@ -338,7 +336,7 @@ export function QuotaRow({
                           className={`burn-chip tabular${burn.atRisk ? " is-risk" : ""}`}
                           title={
                             burn.atRisk
-                              ? `${t.row.burnTooltip(burn.windowsNeeded, burn.windowsAvailable, burn.weeklyRemainingPct)} — ${t.row.burnRisk}`
+                              ? `${t.row.burnTooltip(burn.windowsNeeded, burn.windowsAvailable, burn.weeklyRemainingPct)} - ${t.row.burnRisk}`
                               : t.row.burnTooltip(burn.windowsNeeded, burn.windowsAvailable, burn.weeklyRemainingPct)
                           }
                         >
