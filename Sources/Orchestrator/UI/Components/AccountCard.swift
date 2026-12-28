@@ -3,10 +3,14 @@ import SwiftUI
 struct AccountCard: View {
     let account: CodexAccount
     let isActive: Bool
+    let isRecommendedNext: Bool
+    let isRefreshing: Bool
     let isWarming: Bool
     let emailText: String
+    let now: Date
     let palette: OrchestratorPalette
     let onSwitch: () -> Void
+    let onRefresh: () -> Void
     let onWarmup: () -> Void
     let onRename: (String) -> Void
     let onExport: () -> Void
@@ -24,97 +28,108 @@ struct AccountCard: View {
         account.cachedUsage?.secondaryWindow
     }
 
+    private var isExhausted: Bool {
+        AccountOrdering.isExhausted(account)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: isActive ? 16 : 12) {
+        VStack(alignment: .leading, spacing: 11) {
             headerRow
 
             if let usage = account.cachedUsage {
-                VStack(spacing: isActive ? 12 : 9) {
+                HStack(spacing: 16) {
                     QuotaBar(
                         label: "Okno 5 godz.",
                         remainingPercent: primaryWindow?.remainingPercent,
-                        resetText: primaryWindow?.resetCountdown(),
+                        resetText: primaryWindow?.resetCountdown(relativeTo: now),
                         tint: palette.accent,
                         palette: palette,
-                        compact: !isActive
+                        compact: true
                     )
 
                     if let secondaryWindow {
                         QuotaBar(
                             label: "Tydzień",
                             remainingPercent: secondaryWindow.remainingPercent,
-                            resetText: secondaryWindow.resetCountdown(),
+                            resetText: secondaryWindow.resetCountdown(relativeTo: now),
                             tint: palette.weekly,
                             palette: palette,
-                            compact: !isActive
+                            compact: true
+                        )
+                    } else {
+                        QuotaBar(
+                            label: "Tydzień",
+                            remainingPercent: nil,
+                            resetText: nil,
+                            tint: palette.weekly,
+                            palette: palette,
+                            compact: true
                         )
                     }
+                }
 
-                    if !usage.additionalLimits.isEmpty && isActive {
-                        DisclosureGroup(isExpanded: $showingAdditional) {
-                            VStack(spacing: 8) {
-                                ForEach(usage.additionalLimits) { limit in
-                                    if let p = limit.primaryWindow {
-                                        QuotaBar(
-                                            label: limit.name,
-                                            remainingPercent: p.remainingPercent,
-                                            resetText: p.resetCountdown(),
-                                            tint: palette.weekly,
-                                            palette: palette,
-                                            compact: true
-                                        )
-                                    }
+                if !usage.additionalLimits.isEmpty && isActive {
+                    DisclosureGroup(isExpanded: $showingAdditional) {
+                        VStack(spacing: 8) {
+                            ForEach(usage.additionalLimits) { limit in
+                                if let p = limit.primaryWindow {
+                                    QuotaBar(
+                                        label: limit.name,
+                                        remainingPercent: p.remainingPercent,
+                                        resetText: p.resetCountdown(relativeTo: now),
+                                        tint: palette.weekly,
+                                        palette: palette,
+                                        compact: true
+                                    )
                                 }
                             }
-                            .padding(.top, 8)
-                        } label: {
-                            Text("Dodatkowe limity")
-                                .font(AppType.meta(.medium))
-                                .foregroundStyle(palette.textMeta)
                         }
-                        .tint(palette.textMeta)
+                        .padding(.top, 6)
+                    } label: {
+                        Text("Dodatkowe limity")
+                            .font(AppType.meta(.medium))
+                            .foregroundStyle(palette.textMeta)
                     }
+                    .tint(palette.textMeta)
                 }
             } else {
-                Text("Brak odczytu limitów — odśwież, aby pobrać stan.")
+                Text("Brak odczytu limitów — odśwież to konto, aby pobrać stan.")
                     .font(AppType.meta())
                     .foregroundStyle(palette.textMeta)
             }
-
-            if isActive || account.lastWarmupAt != nil {
-                footerRow
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, isActive ? 15 : 13)
+        .surfaceCard(palette, radius: isActive ? 18 : 14)
+        .overlay {
+            if isActive {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.accent.opacity(0.35), lineWidth: 1)
             }
         }
-        .padding(isActive ? 20 : 16)
-        .surfaceCard(palette, radius: isActive ? 20 : 16)
         .contextMenu {
+            Button("Odśwież limity") { onRefresh() }
             Button("Zmień nazwę") {
                 renameDraft = account.label
                 showingRename = true
             }
-            Button("Eksportuj auth.json") {
-                onExport()
-            }
+            Button("Eksportuj auth.json") { onExport() }
             Divider()
-            Button("Usuń konto", role: .destructive) {
-                onDelete()
-            }
+            Button("Usuń konto", role: .destructive) { onDelete() }
         }
         .alert("Zmień nazwę konta", isPresented: $showingRename) {
             TextField("Nazwa", text: $renameDraft)
             Button("Anuluj", role: .cancel) {}
-            Button("Zapisz") {
-                onRename(renameDraft)
-            }
+            Button("Zapisz") { onRename(renameDraft) }
         }
     }
 
     private var headerRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
                     Text(account.label)
-                        .font(isActive ? AppType.sectionTitle() : AppType.cardTitle())
+                        .font(AppType.cardTitle())
                         .foregroundStyle(palette.textPrimary)
                         .lineLimit(1)
 
@@ -130,55 +145,96 @@ struct AccountCard: View {
                             tint: palette.accent,
                             background: palette.accentSoft
                         )
+                    } else if isRecommendedNext {
+                        StatusPill(
+                            text: "Następne",
+                            tint: palette.accent,
+                            background: palette.accentSoft
+                        )
                     }
 
-                    if account.cachedUsage?.limitReached == true {
+                    if isExhausted {
+                        let resetText = primaryWindow?.resetCountdown(relativeTo: now)
                         StatusPill(
-                            text: "Limit",
+                            text: resetText.map { "Limit · za \($0)" } ?? "Limit",
                             tint: palette.danger,
                             background: palette.danger.opacity(0.14)
                         )
                     }
                 }
 
-                Text(emailText)
-                    .font(AppType.meta())
-                    .foregroundStyle(palette.textMeta)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(emailText)
+                        .font(AppType.meta())
+                        .foregroundStyle(palette.textMeta)
+                        .lineLimit(1)
+
+                    if let fetchedAt = account.cachedUsage?.fetchedAt {
+                        Text("· odczyt \(fetchedAt.formatted(date: .omitted, time: .shortened))")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(palette.textMeta.opacity(0.8))
+                    }
+
+                    if let lastWarmup = account.lastWarmupAt {
+                        Text("· warm-up \(lastWarmup.formatted(date: .omitted, time: .shortened))")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(palette.textMeta.opacity(0.8))
+                    }
+                }
             }
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if !isActive {
                     Button(action: onSwitch) {
                         Text("Przełącz")
-                            .font(AppType.body(.semibold))
-                            .foregroundStyle(palette.onAccent)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Capsule(style: .continuous).fill(palette.accent))
+                            .font(AppType.meta(.semibold))
+                            .foregroundStyle(isExhausted ? palette.textPrimary : palette.onAccent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(isExhausted ? palette.raised : palette.accent))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(isExhausted ? palette.border : .clear, lineWidth: 1)
+                            )
                     }
                     .buttonStyle(.plain)
                 }
 
+                Button(action: onRefresh) {
+                    if isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(palette.textMeta)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(palette.raised))
+                .overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
+                .buttonStyle(.plain)
+                .disabled(isRefreshing)
+                .help("Odśwież limity tego konta")
+                .accessibilityLabel("Odśwież konto \(account.label)")
+
                 Button(action: onWarmup) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if isWarming {
-                            ProgressView()
-                                .controlSize(.small)
+                            ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "flame")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                         }
                         if isActive {
                             Text(isWarming ? "Rozgrzewam" : "Rozgrzej")
-                                .font(AppType.body(.semibold))
+                                .font(AppType.meta(.semibold))
                         }
                     }
                     .foregroundStyle(palette.textPrimary)
-                    .padding(.horizontal, isActive ? 12 : 9)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, isActive ? 10 : 8)
+                    .frame(height: 28)
                     .background(Capsule(style: .continuous).fill(palette.raised))
                     .overlay(Capsule(style: .continuous).strokeBorder(palette.border, lineWidth: 1))
                 }
@@ -186,30 +242,6 @@ struct AccountCard: View {
                 .disabled(isWarming)
                 .help("Wyślij minimalne zapytanie rozgrzewające")
                 .accessibilityLabel("Rozgrzej konto \(account.label)")
-            }
-        }
-    }
-
-    private var footerRow: some View {
-        HStack(spacing: 12) {
-            if let lastWarmup = account.lastWarmupAt {
-                Text("Warm-up: \(lastWarmup.formatted(date: .omitted, time: .shortened))")
-                    .font(AppType.meta())
-                    .foregroundStyle(palette.textMeta)
-                if let status = account.lastWarmupStatus {
-                    Text(status)
-                        .font(AppType.meta())
-                        .foregroundStyle(status == "Rozgrzane" ? palette.accent : palette.textMeta)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if let fetchedAt = account.cachedUsage?.fetchedAt {
-                Text("Odczyt: \(fetchedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(AppType.meta().monospacedDigit())
-                    .foregroundStyle(palette.textMeta)
             }
         }
     }

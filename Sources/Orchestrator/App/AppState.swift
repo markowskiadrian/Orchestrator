@@ -27,7 +27,8 @@ final class AppState {
     private let warmupService: WarmupService
     private let antigravityService: AntigravityService
 
-    private var refreshTask: Task<Void, Never>?
+    private var resetRefreshTask: Task<Void, Never>?
+    private var dailyWarmupTask: Task<Void, Never>?
     private var loginTask: Task<Void, Never>?
     private var lastDailyWarmupKey: String?
     private let warmupCooldown: TimeInterval = 30 * 60
@@ -39,6 +40,7 @@ final class AppState {
     var filter: DashboardFilter = .all
 
     var isRefreshing = false
+    var refreshingAccountIds: Set<UUID> = []
     var isRefreshingAntigravity = false
     var warmingAccountIds: Set<UUID> = []
     var isLoggingInNewAccount = false
@@ -57,8 +59,31 @@ final class AppState {
         accounts.first { $0.id == activeAccountId }
     }
 
+    var orderedAccounts: [CodexAccount] {
+        AccountOrdering.orderedAccounts(accounts, activeId: activeAccountId, mode: settings.sortMode)
+    }
+
+    var recommendedNextId: UUID? {
+        AccountOrdering.recommendedNextAccountId(in: orderedAccounts, activeId: activeAccountId)
+    }
+
     var inactiveAccounts: [CodexAccount] {
-        accounts.filter { $0.id != activeAccountId }
+        orderedAccounts.filter { $0.id != activeAccountId }
+    }
+
+    var nextScheduledRefreshSummary: String {
+        guard settings.refreshPolicy == .onReset else {
+            return "Brak — tylko ręcznie"
+        }
+        guard let next = RefreshPlanner.nextScheduledCheck(for: accounts, policy: settings.refreshPolicy) else {
+            return "Brak zaplanowanych resetów (odśwież ręcznie, aby pobrać czasy)"
+        }
+        let labels = next.accountIds.compactMap { id in
+            accounts.first(where: { $0.id == id })?.label
+        }.joined(separator: ", ")
+        let timeText = next.date.formatted(date: .omitted, time: .shortened)
+        let countdown = CountdownFormatter.format(seconds: Int(next.date.timeIntervalSinceNow))
+        return "\(timeText) (za \(countdown)) · \(labels)"
     }
 
     var menuBarPercentText: String? {
@@ -96,10 +121,11 @@ final class AppState {
         }
 
         recomputeActiveAccount()
-        restartTimer()
+        scheduleNextResetRefresh()
+        scheduleDailyWarmup()
 
         Task {
-            await refreshAll()
+            await refreshStartupNeeded()
         }
     }
 
@@ -109,12 +135,20 @@ final class AppState {
     }
 
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
-        let previousRefresh = settings.refreshInterval
+        let previousPolicy = settings.refreshPolicy
         let previousDock = settings.showInDock
+        let previousWarmupMode = settings.warmupMode
+        let previousHour = settings.dailyWarmupHour
+        let previousMinute = settings.dailyWarmupMinute
         mutate(&settings)
         persistVault()
-        if settings.refreshInterval != previousRefresh {
-            restartTimer()
+        if settings.refreshPolicy != previousPolicy {
+            scheduleNextResetRefresh()
+        }
+        if settings.warmupMode != previousWarmupMode
+            || settings.dailyWarmupHour != previousHour
+            || settings.dailyWarmupMinute != previousMinute {
+            scheduleDailyWarmup()
         }
         if settings.showInDock != previousDock {
             applyDockVisibility()
@@ -136,9 +170,46 @@ final class AppState {
         }
         recomputeActiveAccount()
 
-        let snapshotAccounts = accounts
+        await refreshAccounts(ids: accounts.map(\.id))
+        await refreshAntigravity()
+        isRefreshing = false
+        scheduleNextResetRefresh()
+        await evaluateAfterResetWarmup()
+    }
+
+    func refreshStartupNeeded() async {
+        let neededIds = RefreshPlanner.accountsNeedingStartupRefresh(
+            accounts,
+            activeId: activeAccountId,
+            policy: settings.refreshPolicy
+        )
+
+        if !neededIds.isEmpty {
+            await refreshAccounts(ids: neededIds)
+        }
+        if settings.refreshPolicy == .onReset {
+            await refreshAntigravity()
+        }
+        scheduleNextResetRefresh()
+        await evaluateAfterResetWarmup()
+    }
+
+    func refreshAccount(_ account: CodexAccount) async {
+        errorMessage = nil
+        await refreshAccounts(ids: [account.id])
+        scheduleNextResetRefresh()
+    }
+
+    private func refreshAccounts(ids: [UUID]) async {
+        let targetIds = Set(ids)
+        let targets = accounts.filter { targetIds.contains($0.id) }
+        guard !targets.isEmpty else { return }
+
+        refreshingAccountIds.formUnion(targets.map(\.id))
+        defer { refreshingAccountIds.subtract(targets.map(\.id)) }
+
         await withTaskGroup(of: (UUID, Result<CodexUsageFetchResult, Error>).self) { group in
-            for account in snapshotAccounts {
+            for account in targets {
                 group.addTask { [usageService] in
                     do {
                         let result = try await usageService.fetchUsage(for: account)
@@ -166,7 +237,7 @@ final class AppState {
                     }
                     updated = true
                 case .failure(let error):
-                    if accounts.count == 1 {
+                    if targets.count == 1 || accounts.count == 1 {
                         errorMessage = error.localizedDescription
                     }
                 }
@@ -175,10 +246,6 @@ final class AppState {
                 persistVault()
             }
         }
-
-        await refreshAntigravity()
-        isRefreshing = false
-        await evaluateWarmupSchedule()
     }
 
     func refreshAntigravity() async {
@@ -251,14 +318,15 @@ final class AppState {
             recomputeActiveAccount()
             showStatus("Zapisano: \(saved.label)")
             Task {
-                if let result = try? await usageService.fetchUsage(for: saved),
-                   let idx = accounts.firstIndex(where: { $0.id == saved.id }) {
-                    accounts[idx].cachedUsage = result.snapshot
-                    if let newAuth = result.updatedAuthJSON {
-                        accounts[idx].rawAuthJSON = newAuth
+                    if let result = try? await usageService.fetchUsage(for: saved),
+                       let idx = accounts.firstIndex(where: { $0.id == saved.id }) {
+                        accounts[idx].cachedUsage = result.snapshot
+                        if let newAuth = result.updatedAuthJSON {
+                            accounts[idx].rawAuthJSON = newAuth
+                        }
+                        persistVault()
+                        scheduleNextResetRefresh()
                     }
-                    persistVault()
-                }
             }
             return true
         } catch {
@@ -267,7 +335,7 @@ final class AppState {
         }
     }
 
-    func startOAuthLogin(preferredLabel: String? = nil) {
+    func startOAuthLogin(preferredLabel: String? = nil, onSuccess: (@MainActor () -> Void)? = nil) {
         guard !isLoggingInNewAccount else { return }
         errorMessage = nil
         isLoggingInNewAccount = true
@@ -279,10 +347,8 @@ final class AppState {
             }
             do {
                 let data = try await warmupService.loginNewAccount()
-                if !Task.isCancelled {
-                    if importAuthData(data, preferredLabel: preferredLabel) {
-                        showingAddSheet = false
-                    }
+                if !Task.isCancelled, importAuthData(data, preferredLabel: preferredLabel) {
+                    onSuccess?()
                 }
             } catch {
                 if !Task.isCancelled {
@@ -316,6 +382,7 @@ final class AppState {
         accounts.removeAll { $0.id == account.id }
         persistVault()
         recomputeActiveAccount()
+        scheduleNextResetRefresh()
         showStatus("Usunięto: \(account.label)")
     }
 
@@ -366,53 +433,76 @@ final class AppState {
         try? vaultStore.save(VaultData(accounts: accounts, settings: settings))
     }
 
-    private func restartTimer() {
-        refreshTask?.cancel()
-        guard let interval = settings.refreshInterval.seconds else { return }
-        refreshTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(interval))
-                guard !Task.isCancelled, let self else { break }
-                await self.refreshAll()
-            }
+    /// Schedules a single wakeup right after the earliest upcoming reset window rather than polling periodically.
+    private func scheduleNextResetRefresh() {
+        resetRefreshTask?.cancel()
+        guard let next = RefreshPlanner.nextScheduledCheck(for: accounts, policy: settings.refreshPolicy) else {
+            return
+        }
+
+        let delay = max(1, next.date.timeIntervalSinceNow)
+        let targetIds = next.accountIds
+        resetRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshAccounts(ids: targetIds)
+            await self.evaluateAfterResetWarmup(for: targetIds)
+            self.scheduleNextResetRefresh()
         }
     }
 
-    /// Triggers automated warm-ups only when enabled, with a 30-minute per-account cooldown to prevent duplicate pings.
-    private func evaluateWarmupSchedule() async {
-        guard settings.warmupMode != .off else { return }
+    private func scheduleDailyWarmup() {
+        dailyWarmupTask?.cancel()
+        guard settings.warmupMode.triggersDaily else { return }
+
         let now = Date()
         let calendar = Calendar.current
+        var targetComps = calendar.dateComponents([.year, .month, .day], from: now)
+        targetComps.hour = settings.dailyWarmupHour
+        targetComps.minute = settings.dailyWarmupMinute
+        targetComps.second = 0
 
-        var shouldRunDaily = false
-        if settings.warmupMode.triggersDaily {
-            let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
-            if let hour = comps.hour, let minute = comps.minute,
-               hour == settings.dailyWarmupHour, minute >= settings.dailyWarmupMinute, minute < settings.dailyWarmupMinute + 15 {
-                let dayKey = "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)"
-                if lastDailyWarmupKey != dayKey {
-                    shouldRunDaily = true
-                    lastDailyWarmupKey = dayKey
-                }
-            }
+        guard var nextFire = calendar.date(from: targetComps) else { return }
+        if nextFire <= now {
+            nextFire = calendar.date(byAdding: .day, value: 1, to: nextFire) ?? nextFire.addingTimeInterval(86_400)
         }
 
+        let delay = max(1, nextFire.timeIntervalSinceNow)
+        dailyWarmupTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            await self.runDailyWarmup()
+            self.scheduleDailyWarmup()
+        }
+    }
+
+    private func runDailyWarmup() async {
+        let comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let dayKey = "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)"
+        guard lastDailyWarmupKey != dayKey else { return }
+        lastDailyWarmupKey = dayKey
+
+        let now = Date()
         for account in accounts where account.warmupEnabled {
             if let last = account.lastWarmupAt, now.timeIntervalSince(last) < warmupCooldown {
                 continue
             }
+            await warmup(account)
+        }
+    }
 
-            let resetJustPassed: Bool
-            if settings.warmupMode.triggersAfterReset,
-               let usage = account.cachedUsage,
-               let primary = usage.primaryWindow,
-               primary.usedPercent == 0 {
-                resetJustPassed = true
-            } else {
-                resetJustPassed = false
+    /// Triggers automated post-reset warm-ups with a 30-minute per-account cooldown.
+    private func evaluateAfterResetWarmup(for accountIds: [UUID]? = nil) async {
+        guard settings.warmupMode.triggersAfterReset else { return }
+        let now = Date()
+        let filterSet = accountIds.map(Set.init)
+
+        for account in accounts where account.warmupEnabled {
+            if let filterSet, !filterSet.contains(account.id) { continue }
+            if let last = account.lastWarmupAt, now.timeIntervalSince(last) < warmupCooldown {
+                continue
             }
-
-            if shouldRunDaily || resetJustPassed {
+            if let primary = account.cachedUsage?.primaryWindow, primary.usedPercent == 0 {
                 await warmup(account)
             }
         }

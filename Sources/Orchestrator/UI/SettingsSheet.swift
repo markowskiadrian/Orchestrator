@@ -49,21 +49,26 @@ struct SettingsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     settingsGroup("Odświeżanie i wygląd") {
-                        HStack {
-                            Text("Automatyczne odświeżanie")
-                                .font(AppType.body())
-                                .foregroundStyle(palette.textPrimary)
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { state.settings.refreshInterval },
-                                set: { value in state.updateSettings { $0.refreshInterval = value } }
-                            )) {
-                                ForEach(RefreshInterval.allCases) { interval in
-                                    Text(interval.title).tag(interval)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Automatyczne sprawdzanie limitów")
+                                    .font(AppType.body())
+                                    .foregroundStyle(palette.textPrimary)
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { state.settings.refreshPolicy },
+                                    set: { value in state.updateSettings { $0.refreshPolicy = value } }
+                                )) {
+                                    ForEach(RefreshPolicy.allCases) { policy in
+                                        Text(policy.title).tag(policy)
+                                    }
                                 }
+                                .labelsHidden()
+                                .frame(width: 195)
                             }
-                            .labelsHidden()
-                            .frame(width: 140)
+                            Text("Następne sprawdzenie: \(state.nextScheduledRefreshSummary)")
+                                .font(AppType.meta().monospacedDigit())
+                                .foregroundStyle(palette.textMeta)
                         }
 
                         Divider().overlay(palette.border)

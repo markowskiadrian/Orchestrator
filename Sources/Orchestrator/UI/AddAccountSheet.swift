@@ -8,6 +8,7 @@ struct AddAccountSheet: View {
 
     @State private var labelDraft = ""
     @State private var showingFilePicker = false
+    @State private var lastAddedMessage: String?
 
     private var palette: OrchestratorPalette {
         OrchestratorPalette.current(for: colorScheme)
@@ -16,9 +17,14 @@ struct AddAccountSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Dodaj konto Codex")
-                    .font(AppType.sectionTitle())
-                    .foregroundStyle(palette.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dodaj konto Codex")
+                        .font(AppType.sectionTitle())
+                        .foregroundStyle(palette.textPrimary)
+                    Text("Zapisane konta: \(state.accounts.count)")
+                        .font(AppType.meta().monospacedDigit())
+                        .foregroundStyle(palette.textMeta)
+                }
                 Spacer()
                 Button {
                     state.cancelOAuthLogin()
@@ -34,11 +40,25 @@ struct AddAccountSheet: View {
                 .accessibilityLabel("Zamknij")
             }
 
+            if let lastAddedMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(palette.accent)
+                    Text(lastAddedMessage)
+                        .font(AppType.meta(.medium))
+                        .foregroundStyle(palette.textPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.accentSoft))
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("Własna nazwa (opcjonalnie)")
                     .font(AppType.meta(.medium))
                     .foregroundStyle(palette.textMeta)
-                TextField("Np. Prywatne, Praca", text: $labelDraft)
+                TextField("Np. Prywatne, Praca, Konto 2", text: $labelDraft)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
@@ -49,33 +69,23 @@ struct AddAccountSheet: View {
 
             VStack(spacing: 10) {
                 methodCard(
-                    title: "Zaimportuj bieżące konto",
-                    subtitle: state.liveAuthExists ? "Odczytuje ~/.codex/auth.json bez nadpisywania sesji." : "Nie wykryto pliku ~/.codex/auth.json.",
-                    systemImage: "tray.and.arrow.down",
-                    actionTitle: "Importuj",
-                    accent: true,
-                    disabled: !state.liveAuthExists || state.isLoggingInNewAccount
-                ) {
-                    if state.importCurrentAuth(preferredLabel: optionalLabel) {
-                        dismiss()
-                    }
-                }
-
-                methodCard(
                     title: "Zaloguj nowe konto (OAuth)",
                     subtitle: state.isLoggingInNewAccount
                         ? "Oczekuję na zakończenie logowania w przeglądarce..."
                         : "Uruchamia codex login w izolowanym katalogu — aktywne konto pozostaje bez zmian.",
                     systemImage: "person.badge.plus",
                     actionTitle: state.isLoggingInNewAccount ? "Anuluj" : "Zaloguj",
-                    accent: false,
+                    accent: true,
                     isLoading: state.isLoggingInNewAccount,
                     disabled: state.codexCLIPath == nil && !state.isLoggingInNewAccount
                 ) {
                     if state.isLoggingInNewAccount {
                         state.cancelOAuthLogin()
                     } else {
-                        state.startOAuthLogin(preferredLabel: optionalLabel)
+                        let label = optionalLabel
+                        state.startOAuthLogin(preferredLabel: label) {
+                            markAdded(label ?? "nowe konto")
+                        }
                     }
                 }
 
@@ -89,6 +99,20 @@ struct AddAccountSheet: View {
                 ) {
                     showingFilePicker = true
                 }
+
+                methodCard(
+                    title: "Zaimportuj bieżące konto",
+                    subtitle: state.liveAuthExists ? "Odczytuje ~/.codex/auth.json bez nadpisywania sesji." : "Nie wykryto pliku ~/.codex/auth.json.",
+                    systemImage: "tray.and.arrow.down",
+                    actionTitle: "Importuj",
+                    accent: false,
+                    disabled: !state.liveAuthExists || state.isLoggingInNewAccount
+                ) {
+                    let label = optionalLabel
+                    if state.importCurrentAuth(preferredLabel: label) {
+                        markAdded(label ?? "bieżące konto")
+                    }
+                }
             }
 
             if let error = state.errorMessage {
@@ -96,9 +120,24 @@ struct AddAccountSheet: View {
                     .font(AppType.meta())
                     .foregroundStyle(palette.danger)
             }
+
+            HStack {
+                Spacer()
+                Button("Gotowe") {
+                    state.cancelOAuthLogin()
+                    dismiss()
+                }
+                .font(AppType.body(.semibold))
+                .foregroundStyle(palette.textPrimary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(Capsule(style: .continuous).fill(palette.raised))
+                .overlay(Capsule(style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+                .buttonStyle(.plain)
+            }
         }
         .padding(22)
-        .frame(width: 460)
+        .frame(width: 470)
         .background(palette.canvas)
         .fileImporter(
             isPresented: $showingFilePicker,
@@ -112,10 +151,16 @@ struct AddAccountSheet: View {
                 state.errorMessage = "Nie udało się odczytać wybranego pliku."
                 return
             }
-            if state.importAuthData(data, preferredLabel: optionalLabel) {
-                dismiss()
+            let label = optionalLabel
+            if state.importAuthData(data, preferredLabel: label) {
+                markAdded(label ?? url.deletingPathExtension().lastPathComponent)
             }
         }
+    }
+
+    private func markAdded(_ name: String) {
+        lastAddedMessage = "Zapisano: \(name). Możesz dodać kolejne konto."
+        labelDraft = ""
     }
 
     private var optionalLabel: String? {

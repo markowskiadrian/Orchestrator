@@ -21,6 +21,7 @@ struct MenuBarView: View {
             }
 
             if !state.inactiveAccounts.isEmpty {
+                let nextId = state.recommendedNextId
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Przełącz konto")
                         .font(AppType.meta(.medium))
@@ -28,7 +29,7 @@ struct MenuBarView: View {
                         .padding(.horizontal, 2)
 
                     ForEach(state.inactiveAccounts) { account in
-                        switchRow(account)
+                        switchRow(account, isRecommendedNext: account.id == nextId)
                     }
                 }
             }
@@ -168,16 +169,29 @@ struct MenuBarView: View {
         .surfaceCard(palette, radius: 14)
     }
 
-    private func switchRow(_ account: CodexAccount) -> some View {
+    private func switchRow(_ account: CodexAccount, isRecommendedNext: Bool) -> some View {
         Button {
             state.switchTo(account)
         } label: {
             HStack(spacing: 10) {
+                if isRecommendedNext {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 6, height: 6)
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.label)
-                        .font(AppType.body(.medium))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(account.label)
+                            .font(AppType.body(.medium))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                        if isRecommendedNext {
+                            Text("Następne")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
                     Text(account.displayPlan)
                         .font(.system(size: 11))
                         .foregroundStyle(palette.textMeta)

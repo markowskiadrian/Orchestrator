@@ -16,26 +16,28 @@ struct DashboardView: View {
                 topBar
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 14)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if let error = state.errorMessage {
-                            inlineBanner(text: error, tint: palette.danger, systemImage: "exclamationmark.triangle") {
-                                state.errorMessage = nil
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let error = state.errorMessage {
+                                inlineBanner(text: error, tint: palette.danger, systemImage: "exclamationmark.triangle") {
+                                    state.errorMessage = nil
+                                }
+                            }
+
+                            if state.filter == .all || state.filter == .codex {
+                                codexSection(now: context.date)
+                            }
+
+                            if state.filter == .all || state.filter == .antigravity {
+                                antigravitySection
                             }
                         }
-
-                        if state.filter == .all || state.filter == .codex {
-                            codexSection
-                        }
-
-                        if state.filter == .all || state.filter == .antigravity {
-                            antigravitySection
-                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 26)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 28)
                 }
             }
 
@@ -47,6 +49,7 @@ struct DashboardView: View {
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: state.statusMessage)
         .animation(.spring(response: 0.3, dampingFraction: 0.88), value: state.filter)
+        .animation(.spring(response: 0.3, dampingFraction: 0.88), value: state.settings.sortMode)
         .sheet(isPresented: $state.showingAddSheet) {
             AddAccountSheet(state: state)
                 .preferredColorScheme(colorScheme)
@@ -58,12 +61,23 @@ struct DashboardView: View {
     }
 
     private var topBar: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
-                Text("Orchestrator")
-                    .font(.system(size: 24, weight: .semibold))
-                    .tracking(-0.5)
-                    .foregroundStyle(palette.textPrimary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Orchestrator")
+                        .font(.system(size: 24, weight: .semibold))
+                        .tracking(-0.5)
+                        .foregroundStyle(palette.textPrimary)
+
+                    if !state.accounts.isEmpty {
+                        Text("\(state.accounts.count)")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(palette.textMeta)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule(style: .continuous).fill(palette.well))
+                    }
+                }
 
                 Spacer()
 
@@ -104,7 +118,7 @@ struct DashboardView: View {
                     .overlay(Circle().strokeBorder(palette.border, lineWidth: 1))
                     .buttonStyle(.plain)
                     .disabled(state.isRefreshing)
-                    .help("Odśwież")
+                    .help("Odśwież wszystkie konta teraz")
                     .accessibilityLabel("Odśwież limity")
 
                     Button {
@@ -122,9 +136,12 @@ struct DashboardView: View {
                 }
             }
 
-            HStack {
+            HStack(spacing: 12) {
                 filterBar
                 Spacer()
+                if state.accounts.count > 1 && state.filter != .antigravity {
+                    sortBar
+                }
             }
         }
     }
@@ -140,7 +157,7 @@ struct DashboardView: View {
                         .font(AppType.meta(.semibold))
                         .foregroundStyle(selected ? palette.textPrimary : palette.textMeta)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 5)
                         .background {
                             if selected {
                                 Capsule(style: .continuous)
@@ -157,46 +174,99 @@ struct DashboardView: View {
         .overlay(Capsule(style: .continuous).strokeBorder(palette.border, lineWidth: 1))
     }
 
-    private var codexSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if state.accounts.isEmpty {
+    private var sortBar: some View {
+        HStack(spacing: 4) {
+            ForEach(AccountSortMode.allCases) { mode in
+                let selected = state.settings.sortMode == mode
+                Button {
+                    state.updateSettings { $0.sortMode = mode }
+                } label: {
+                    Text(mode.title)
+                        .font(AppType.meta(.medium))
+                        .foregroundStyle(selected ? palette.textPrimary : palette.textMeta)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                Capsule(style: .continuous)
+                                    .fill(palette.raised)
+                                    .overlay(Capsule(style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Capsule(style: .continuous).fill(palette.well))
+        .overlay(Capsule(style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    private func codexSection(now: Date) -> some View {
+        let ordered = AccountOrdering.orderedAccounts(
+            state.accounts,
+            activeId: state.activeAccountId,
+            mode: state.settings.sortMode,
+            now: now
+        )
+        let nextId = AccountOrdering.recommendedNextAccountId(in: ordered, activeId: state.activeAccountId)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            if ordered.isEmpty {
                 emptyCodexState
             } else {
-                if let active = state.activeAccount {
+                ForEach(ordered) { account in
                     AccountCard(
-                        account: active,
-                        isActive: true,
-                        isWarming: state.warmingAccountIds.contains(active.id),
-                        emailText: state.formatEmail(for: active),
+                        account: account,
+                        isActive: account.id == state.activeAccountId,
+                        isRecommendedNext: account.id == nextId,
+                        isRefreshing: state.refreshingAccountIds.contains(account.id),
+                        isWarming: state.warmingAccountIds.contains(account.id),
+                        emailText: state.formatEmail(for: account),
+                        now: now,
                         palette: palette,
-                        onSwitch: {},
-                        onWarmup: { Task { await state.warmup(active) } },
-                        onRename: { state.rename(active, to: $0) },
-                        onExport: { state.exportAuth(for: active) },
-                        onDelete: { state.delete(active) }
+                        onSwitch: { state.switchTo(account) },
+                        onRefresh: { Task { await state.refreshAccount(account) } },
+                        onWarmup: { Task { await state.warmup(account) } },
+                        onRename: { state.rename(account, to: $0) },
+                        onExport: { state.exportAuth(for: account) },
+                        onDelete: { state.delete(account) }
                     )
                 }
 
-                if !state.inactiveAccounts.isEmpty {
-                    VStack(spacing: 10) {
-                        ForEach(state.inactiveAccounts) { account in
-                            AccountCard(
-                                account: account,
-                                isActive: false,
-                                isWarming: state.warmingAccountIds.contains(account.id),
-                                emailText: state.formatEmail(for: account),
-                                palette: palette,
-                                onSwitch: { state.switchTo(account) },
-                                onWarmup: { Task { await state.warmup(account) } },
-                                onRename: { state.rename(account, to: $0) },
-                                onExport: { state.exportAuth(for: account) },
-                                onDelete: { state.delete(account) }
-                            )
-                        }
-                    }
+                if ordered.count == 1 {
+                    addMoreAccountsNote
                 }
             }
         }
+    }
+
+    private var addMoreAccountsNote: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Dodaj pozostałe konta Codex")
+                    .font(AppType.body(.semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text("Codex przechowuje lokalnie tylko jedną aktywną sesję w ~/.codex/auth.json. Zaloguj tu pozostałe konta raz — potem zobaczysz wszystkie obok siebie w kolejności użycia.")
+                    .font(AppType.meta())
+                    .foregroundStyle(palette.textMeta)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Dodaj kolejne") {
+                state.showingAddSheet = true
+            }
+            .font(AppType.meta(.semibold))
+            .foregroundStyle(palette.onAccent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule(style: .continuous).fill(palette.accent))
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .surfaceCard(palette, radius: 14)
     }
 
     private var emptyCodexState: some View {
