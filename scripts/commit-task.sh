@@ -7,7 +7,8 @@ if [[ $# -lt 1 || -z "${1// }" ]]; then
 fi
 
 msg="$1"
-repo_root="$(git rev-parse --show-toplevel)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "${script_dir}/.." && pwd)"
 cd "${repo_root}"
 
 if [[ -d "Tests" ]] && find Tests -name "*.swift" -print -quit | grep -q .; then
