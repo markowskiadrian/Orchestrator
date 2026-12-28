@@ -13,6 +13,7 @@ function makeAccount(overrides: Partial<CodexAccount> & { label: string }): Code
     label: overrides.label,
     email: overrides.email ?? `${overrides.label.toLowerCase()}@example.test`,
     accountId: overrides.accountId ?? `acct_${overrides.label}`,
+    userId: overrides.userId ?? `user_${overrides.label}`,
     planType: overrides.planType ?? "plus",
     subscriptionUntil: null,
     rawAuthJson: "rawAuthJson" in overrides ? (overrides.rawAuthJson ?? null) : "{}",

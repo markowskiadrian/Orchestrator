@@ -72,7 +72,7 @@ export function parseJwtMetadata(idToken: string | null | undefined): JWTMetadat
     email: str(payload.email),
     name: str(payload.name),
     accountId: str(auth?.chatgpt_account_id),
-    userId: str(auth?.chatgpt_user_id) ?? str(auth?.user_id),
+    userId: str(auth?.chatgpt_user_id) ?? str(auth?.user_id) ?? str(payload.sub),
     planType: str(auth?.chatgpt_plan_type),
     subscriptionUntil: str(auth?.chatgpt_subscription_active_until),
     organizationTitle: str(defaultOrg?.title),

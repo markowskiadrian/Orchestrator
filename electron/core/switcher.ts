@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { identityFromAuthJson, identityOfAccount, sameIdentity, type AccountIdentity } from "./identity";
 import { parseJwtMetadata } from "./jwt";
 import { parseAuthJson, writeFileSecureAtomic } from "./vault";
 import type { CodexAccount } from "./types";
@@ -18,31 +19,14 @@ export function readLiveAuthJson(authPath: string = getCodexAuthPath()): string 
   }
 }
 
-export function detectActiveIdentifier(authPath: string = getCodexAuthPath()): {
-  accountId: string | null;
-  email: string | null;
-} {
-  const raw = readLiveAuthJson(authPath);
-  if (!raw) return { accountId: null, email: null };
-  try {
-    const payload = parseAuthJson(raw);
-    const meta = parseJwtMetadata(payload.tokens?.id_token);
-    return {
-      accountId: payload.tokens?.account_id ?? meta.accountId ?? null,
-      email: meta.email ?? null
-    };
-  } catch {
-    return { accountId: null, email: null };
-  }
+export function detectActiveIdentifier(authPath: string = getCodexAuthPath()): AccountIdentity {
+  return identityFromAuthJson(readLiveAuthJson(authPath));
 }
 
-export function matchesActiveAccount(
-  account: CodexAccount,
-  active: { accountId: string | null; email: string | null }
-): boolean {
-  if (active.accountId && account.accountId && active.accountId === account.accountId) return true;
-  if (active.email && account.email && active.email.toLowerCase() === account.email.toLowerCase()) return true;
-  return false;
+/** Only linked accounts can be active; placeholders never shadow the real entry. */
+export function matchesActiveAccount(account: CodexAccount, active: AccountIdentity): boolean {
+  if (!account.rawAuthJson) return false;
+  return sameIdentity(identityOfAccount(account), active);
 }
 
 /** Syncs rotated refresh/access tokens from the live auth.json back into the matching vault entry before overwriting. */
@@ -61,10 +45,7 @@ export function syncActiveTokensBack(
   }
 
   const meta = parseJwtMetadata(livePayload.tokens?.id_token);
-  const identifier = {
-    accountId: livePayload.tokens?.account_id ?? meta.accountId ?? null,
-    email: meta.email ?? null
-  };
+  const identifier = identityFromAuthJson(liveRaw);
 
   const index = accounts.findIndex((a) => matchesActiveAccount(a, identifier));
   if (index === -1) return { changed: false, accounts };

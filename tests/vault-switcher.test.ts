@@ -12,7 +12,7 @@ import {
 } from "../electron/core/vault";
 import { DEFAULT_SETTINGS } from "../electron/core/types";
 
-function makeAuth(accountId: string, email: string, access: string, lastRefresh: string): string {
+function makeAuth(accountId: string, email: string, access: string, lastRefresh: string, userId?: string): string {
   const b64url = (obj: unknown) =>
     Buffer.from(JSON.stringify(obj))
       .toString("base64")
@@ -21,7 +21,11 @@ function makeAuth(accountId: string, email: string, access: string, lastRefresh:
       .replace(/=+$/, "");
   const idToken = `${b64url({ alg: "none" })}.${b64url({
     email,
-    "https://api.openai.com/auth": { chatgpt_account_id: accountId, chatgpt_plan_type: "plus" }
+    "https://api.openai.com/auth": {
+      chatgpt_account_id: accountId,
+      chatgpt_plan_type: "plus",
+      ...(userId ? { chatgpt_user_id: userId } : {})
+    }
   })}.sig`;
 
   return JSON.stringify({
@@ -77,6 +81,40 @@ describe("vault & atomic switcher", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("keeps separate members of the same Team workspace (shared account_id)", () => {
+    const a = makeAuth("ws_team", "a@example.test", "at_a", "2026-12-28T10:00:00Z", "user-a");
+    const b = makeAuth("ws_team", "b@example.test", "at_b", "2026-12-28T10:05:00Z", "user-b");
+    const first = upsertAccountFromAuthJson([], a, { preferredLabel: "A" });
+    const second = upsertAccountFromAuthJson(first.accounts, b, { preferredLabel: "B" });
+    expect(second.accounts).toHaveLength(2);
+    expect(second.accounts.map((x) => x.label)).toEqual(["A", "B"]);
+    expect(second.alreadyLinked).toBe(false);
+  });
+
+  it("keeps the same person in personal and Team workspaces apart", () => {
+    const personal = makeAuth("ws_personal", "a@example.test", "at_p", "2026-12-28T10:00:00Z", "user-a");
+    const team = makeAuth("ws_team", "a@example.test", "at_t", "2026-12-28T10:05:00Z", "user-a");
+    const first = upsertAccountFromAuthJson([], personal);
+    expect(upsertAccountFromAuthJson(first.accounts, team).accounts).toHaveLength(2);
+  });
+
+  it("never overwrites a slot linked to another account and flags re-logins of an existing one", () => {
+    const a = makeAuth("ws_team", "a@example.test", "at_a", "2026-12-28T10:00:00Z", "user-a");
+    const a2 = makeAuth("ws_team", "a@example.test", "at_a2", "2026-12-28T11:00:00Z", "user-a");
+    const b = makeAuth("ws_team", "b@example.test", "at_b", "2026-12-28T10:05:00Z", "user-b");
+    const first = upsertAccountFromAuthJson([], a, { preferredLabel: "A" });
+
+    const intoA = upsertAccountFromAuthJson(first.accounts, b, { targetSlotId: first.account.id, preferredLabel: "B" });
+    expect(intoA.accounts).toHaveLength(2);
+    expect(intoA.accounts[0].rawAuthJson).toBe(a);
+
+    const again = upsertAccountFromAuthJson(intoA.accounts, a2, { preferredLabel: "Nowe" });
+    expect(again.alreadyLinked).toBe(true);
+    expect(again.accounts).toHaveLength(2);
+    expect(again.account.label).toBe("A");
+    expect(again.account.rawAuthJson).toBe(a2);
   });
 
   it("migrates legacy refreshInterval setting safely", () => {

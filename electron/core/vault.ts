@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { identityFromAuthJson, identityOfAccount, sameIdentity } from "./identity";
 import { parseJwtMetadata } from "./jwt";
 import { DEFAULT_SETTINGS, type AppSettings, type CodexAccount, type PlaceholderInput, type VaultData } from "./types";
 
@@ -126,6 +127,9 @@ function normalizeAccount(raw: Record<string, unknown>): CodexAccount {
     label: typeof raw.label === "string" ? raw.label : "Konto",
     email: typeof raw.email === "string" ? raw.email : "",
     accountId: typeof raw.accountId === "string" ? raw.accountId : "",
+    userId: typeof raw.userId === "string" && raw.userId
+      ? raw.userId
+      : identityFromAuthJson(rawAuthJson).userId ?? "",
     planType: typeof raw.planType === "string" ? raw.planType : "",
     subscriptionUntil: typeof raw.subscriptionUntil === "string" ? raw.subscriptionUntil : null,
     rawAuthJson,
@@ -164,7 +168,7 @@ export function upsertAccountFromAuthJson(
   accounts: CodexAccount[],
   rawAuthJson: string,
   options: { targetSlotId?: string | null; preferredLabel?: string | null } = {}
-): { account: CodexAccount; accounts: CodexAccount[] } {
+): { account: CodexAccount; accounts: CodexAccount[]; alreadyLinked: boolean } {
   const payload = parseAuthJson(rawAuthJson);
   const tokens = payload.tokens;
   if (!tokens?.access_token && !tokens?.id_token) {
@@ -172,21 +176,29 @@ export function upsertAccountFromAuthJson(
   }
 
   const meta = parseJwtMetadata(tokens.id_token);
-  const accountId = tokens.account_id ?? meta.accountId ?? "";
-  const email = meta.email ?? "";
+  const identity = identityFromAuthJson(rawAuthJson);
+  const accountId = identity.accountId ?? "";
+  const userId = identity.userId ?? "";
+  const email = identity.email ?? "";
   const planType = meta.planType ?? "";
   const next = [...accounts];
 
+  const matches = (a: CodexAccount) => sameIdentity(identityOfAccount(a), identity);
+  const linkedIndex = next.findIndex((a) => Boolean(a.rawAuthJson) && matches(a));
+
   let index = -1;
-  if (options.targetSlotId) {
-    index = next.findIndex((a) => a.id === options.targetSlotId);
-  }
-  if (index === -1) {
-    index = next.findIndex((existing) => {
-      if (accountId && existing.accountId && existing.accountId === accountId) return true;
-      if (email && existing.email && existing.email.toLowerCase() === email.toLowerCase()) return true;
-      return false;
-    });
+  let alreadyLinked = false;
+  const slotIndex = options.targetSlotId ? next.findIndex((a) => a.id === options.targetSlotId) : -1;
+
+  if (linkedIndex !== -1) {
+    // Same person + workspace is already stored: refresh its tokens instead of overwriting another slot.
+    index = linkedIndex;
+    alreadyLinked = linkedIndex !== slotIndex;
+  } else if (slotIndex !== -1 && !next[slotIndex].rawAuthJson) {
+    index = slotIndex;
+  } else {
+    // Unlinked placeholder matching by email; a slot linked to someone else is never overwritten.
+    index = next.findIndex((a) => !a.rawAuthJson && matches(a));
   }
 
   const trimmedLabel = options.preferredLabel?.trim() || null;
@@ -195,15 +207,16 @@ export function upsertAccountFromAuthJson(
     const current = next[index];
     const updated: CodexAccount = {
       ...current,
-      label: trimmedLabel ?? current.label,
+      label: alreadyLinked ? current.label : trimmedLabel ?? current.label,
       email: email || current.email,
       accountId: accountId || current.accountId,
+      userId: userId || current.userId,
       planType: planType || current.planType,
       subscriptionUntil: meta.subscriptionUntil ?? current.subscriptionUntil,
       rawAuthJson
     };
     next[index] = updated;
-    return { account: updated, accounts: next };
+    return { account: updated, accounts: next, alreadyLinked };
   }
 
   const fallbackLabel =
@@ -216,6 +229,7 @@ export function upsertAccountFromAuthJson(
     label: fallbackLabel,
     email,
     accountId,
+    userId,
     planType,
     subscriptionUntil: meta.subscriptionUntil,
     rawAuthJson,
@@ -227,7 +241,7 @@ export function upsertAccountFromAuthJson(
   };
 
   next.push(created);
-  return { account: created, accounts: next };
+  return { account: created, accounts: next, alreadyLinked: false };
 }
 
 /** Creates unlinked roster entries so all accounts stay visible immediately and link via 1-click browser OAuth. */
@@ -253,6 +267,7 @@ export function addPlaceholderAccounts(
       label,
       email,
       accountId: "",
+      userId: "",
       planType: "",
       subscriptionUntil: null,
       rawAuthJson: null,

@@ -131,6 +131,25 @@ function recomputeActive(): void {
   activeAccountId = accounts.find((a) => matchesActiveAccount(a, identifier))?.id ?? null;
 }
 
+/** Keeps the locally logged-in Codex account on the roster: syncs its rotated tokens or adds it if unknown. */
+function syncLiveAccount(): boolean {
+  const synced = syncActiveTokensBack(accounts);
+  if (synced.changed) accounts = synced.accounts;
+
+  const identifier = detectActiveIdentifier();
+  const known = accounts.some((a) => matchesActiveAccount(a, identifier));
+  if (known || (!identifier.userId && !identifier.email && !identifier.accountId)) return synced.changed;
+
+  const liveRaw = readLiveAuthJson();
+  if (!liveRaw) return synced.changed;
+  try {
+    accounts = upsertAccountFromAuthJson(accounts, liveRaw).accounts;
+    return true;
+  } catch {
+    return synced.changed;
+  }
+}
+
 function setStatus(msg: string): void {
   statusMessage = msg;
   errorMessage = null;
@@ -250,11 +269,7 @@ async function refreshAll(): Promise<void> {
   isRefreshing = true;
   errorMessage = null;
 
-  const synced = syncActiveTokensBack(accounts);
-  if (synced.changed) {
-    accounts = synced.accounts;
-    persistVault();
-  }
+  if (syncLiveAccount()) persistVault();
   recomputeActive();
   emitState();
 
@@ -346,6 +361,15 @@ async function startOAuth(options: {
   emitState();
 
   try {
+    if (options.switchImmediately) {
+      // Live login overwrites ~/.codex/auth.json — save the current account's rotated tokens first.
+      const synced = syncActiveTokensBack(accounts);
+      if (synced.changed) {
+        accounts = synced.accounts;
+        persistVault();
+      }
+    }
+
     const { rawAuthJson } = await runCodexOAuthLogin({
       targetMode: options.switchImmediately ? "live" : "isolated",
       signal: controller.signal
@@ -358,7 +382,15 @@ async function startOAuth(options: {
     accounts = upserted.accounts;
     persistVault();
     recomputeActive();
-    setStatus(`Połączono: ${upserted.account.label}`);
+    if (upserted.alreadyLinked) {
+      const who = upserted.account.email || upserted.account.label;
+      setError(
+        `Przeglądarka zalogowała ponownie istniejące konto (${who}) — zaktualizowano jego tokeny. ` +
+        "Aby dodać inne konto, wyloguj się z chatgpt.com w przeglądarce (lub przełącz konto na auth.openai.com) i spróbuj ponownie."
+      );
+    } else {
+      setStatus(`Połączono: ${upserted.account.label}`);
+    }
 
     await refreshAccounts([upserted.account.id]);
     scheduleNextReset();
@@ -712,23 +744,7 @@ if (!gotLock) {
     accounts = vault.accounts;
     settings = vault.settings;
 
-    if (accounts.length === 0) {
-      const liveRaw = readLiveAuthJson();
-      if (liveRaw) {
-        try {
-          accounts = upsertAccountFromAuthJson(accounts, liveRaw).accounts;
-          persistVault();
-        } catch {
-          // Ignore malformed live auth file during initial auto-import.
-        }
-      }
-    } else {
-      const synced = syncActiveTokensBack(accounts);
-      if (synced.changed) {
-        accounts = synced.accounts;
-        persistVault();
-      }
-    }
+    if (syncLiveAccount()) persistVault();
 
     recomputeActive();
     registerIpc();
