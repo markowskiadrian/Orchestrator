@@ -12,6 +12,7 @@ await Promise.all([
     target: "node20",
     outfile: "dist-electron/main.cjs",
     external: ["electron"],
+    minify: true,
     sourcemap: false
   }),
   build({
@@ -22,6 +23,7 @@ await Promise.all([
     target: "node20",
     outfile: "dist-electron/preload.cjs",
     external: ["electron"],
+    minify: true,
     sourcemap: false
   })
 ]);

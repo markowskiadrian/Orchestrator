@@ -8,9 +8,16 @@ publish:
   provider: github
   owner: markowskiadrian
   repo: Orchestrator
+compression: maximum
+electronLanguages:
+  - en
+  - en-US
+  - pl
+afterPack: ./scripts/after-pack.cjs
 files:
   - dist/**/*
   - dist-electron/**/*
+  - "!node_modules/**/*"
   - package.json
 asar: true
 mac:
