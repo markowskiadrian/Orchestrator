@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACM)"
+if [[ -z "${staged_files}" ]]; then
+  exit 0
+fi
+
+fail=0
+while IFS= read -r file; do
+  base="$(basename "${file}")"
+
+  # Block local credential files.
+  if [[ "${base}" == "auth.json" || "${base}" == *.auth.json || "${base}" == "vault.json" || "${base}" == .env || "${base}" == .env.* || "${base}" == *.pem || "${base}" == *.key ]]; then
+    echo "pre-commit: blocked credential file: ${file}" >&2
+    fail=1
+  fi
+
+  # Block private agent instructions and internal design preference files from public history.
+  case "${file}" in
+    AGENTS.md|CLAUDE.md|GEMINI.md|.agent/*|.claude/*|.cursor/*|.codex/*|*DESIGN-PREFERENCES*|*DESIGN-SYSTEM*|anti-slop/*|.antislop-pixel/*)
+      echo "pre-commit: blocked internal/private file: ${file}" >&2
+      fail=1
+      ;;
+  esac
+
+  # Skip synthetic test fixtures and hook/build scripts when scanning for token literals.
+  if [[ "${file}" == Tests/* || "${file}" == .githooks/* || "${file}" == scripts/* ]]; then
+    continue
+  fi
+
+  if [[ -f "${file}" ]]; then
+    if grep -qE '"(access_token|refresh_token|id_token)"[[:space:]]*:[[:space:]]*"[A-Za-z0-9._-]{24,}"' "${file}"; then
+      echo "pre-commit: detected possible OAuth token in: ${file}" >&2
+      fail=1
+    fi
+    if grep -qE 'eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}' "${file}"; then
+      echo "pre-commit: detected raw JWT token in: ${file}" >&2
+      fail=1
+    fi
+  fi
+done <<< "${staged_files}"
+
+if [[ "${fail}" -ne 0 ]]; then
+  echo "pre-commit: commit aborted. Remove blocked files or secrets before committing." >&2
+  exit 1
+fi

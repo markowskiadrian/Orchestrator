@@ -1,0 +1,35 @@
+# Swift / SPM / Xcode
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.app
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+
+# Local credentials & secrets
+auth.json
+*.auth.json
+vault.json
+.env
+.env.*
+*.pem
+*.key
+
+# Internal agent rules, workflow instructions & private design notes
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.agent/
+.claude/
+.cursor/
+.codex/
+DESIGN-PREFERENCES.md
+DESIGN-SYSTEM.md
+docs/DESIGN-PREFERENCES.md
+docs/DESIGN-SYSTEM.md
+anti-slop/
+.antislop-pixel/
