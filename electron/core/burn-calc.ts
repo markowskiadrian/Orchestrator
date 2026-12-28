@@ -142,14 +142,11 @@ export function computeTotalBurnedWindows(params: {
     }
   }
 
-  const totalBurned = Math.round(total * 10) / 10;
-  const formatted = Number.isInteger(totalBurned) || Math.abs(totalBurned - Math.round(totalBurned)) < 0.05
-    ? `${Math.round(totalBurned)}`
-    : totalBurned.toFixed(1);
+  const totalBurned = Math.round(total);
 
   return {
     totalBurned,
     sampleCount,
-    label: `~${formatted}×5h`
+    label: `${totalBurned}`
   };
 }

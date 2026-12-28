@@ -26,7 +26,7 @@ const en = {
   profile: {
     avgLeft: "avg left",
     avgUsed: "avg used",
-    burned: "burned",
+    burnedWindows: (n: number) => `${n} ${n === 1 ? "5h window" : "5h windows"} burned`,
     burnedTooltip: "Estimated total full 5h windows used across all linked weekly pools.",
     accounts: "accounts",
     nextReset: "next reset",
@@ -224,7 +224,15 @@ const pl: typeof en = {
   profile: {
     avgLeft: "śr. zapas",
     avgUsed: "śr. zużycie",
-    burned: "przepalone",
+    burnedWindows: (n: number) => {
+      if (n === 1) return "1 okno przepalone";
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+        return `${n} okna przepalone`;
+      }
+      return `${n} okien przepalonych`;
+    },
     burnedTooltip: "Szacowana łączna liczba pełnych okien 5h zużytych we wszystkich tygodniowych limitach.",
     accounts: "kont",
     nextReset: "najbliższy reset",

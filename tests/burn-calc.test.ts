@@ -159,6 +159,29 @@ describe("burn-calc", () => {
     // 32/16 = 2.0 (Codex) + 50/25 = 2.0 (Gemini) + 50/50 = 1.0 (Claude / GPT) = 5.0
     expect(res.sampleCount).toBe(3);
     expect(res.totalBurned).toBe(5);
-    expect(res.label).toBe("~5×5h");
+    expect(res.label).toBe("5");
+
+    // 42/16 = 2.625 + 50/25 = 2.0 = 4.625 -> rounds to integer 5
+    const rounded = computeTotalBurnedWindows({
+      accounts: [{
+        ...codexAcc,
+        cachedUsage: {
+          ...codexAcc.cachedUsage!,
+          secondaryWindow: { usedPercent: 42, limitWindowSeconds: 604800, resetAfterSeconds: null, resetAt: null }
+        }
+      }],
+      claudeAccounts: [],
+      antigravity: {
+        ...antigravity,
+        groups: [antigravity.groups[0]]
+      },
+      settings: {
+        weeklyPctPerFiveHour: 16,
+        antigravityGeminiPctPerFiveHour: 25,
+        antigravityClaudePctPerFiveHour: 50
+      }
+    });
+    expect(rounded.totalBurned).toBe(5);
+    expect(rounded.label).toBe("5");
   });
 });

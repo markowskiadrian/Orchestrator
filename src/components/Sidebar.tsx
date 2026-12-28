@@ -64,7 +64,9 @@ export function Sidebar({ currentView, collapsed, state, onSelect }: SidebarProp
                   {item.monogram}
                 </span>
               ) : IconComponent ? (
-                <IconComponent size={16} strokeWidth={1.75} />
+                <span className="nav-item__icon" aria-hidden="true">
+                  <IconComponent size={16} strokeWidth={1.75} />
+                </span>
               ) : null}
               <span className="nav-item__label">{item.label}</span>
               <span className="nav-item__kbd tabular">{isMac ? `⌘${item.kbd}` : `^${item.kbd}`}</span>

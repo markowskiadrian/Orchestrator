@@ -165,7 +165,7 @@ export function ProfileHeader({ state, nowMs, onRenameProfile }: ProfileHeaderPr
               <span>· {t.profile.noData}</span>
             )}
             {burned.sampleCount > 0 && (
-              <span title={t.profile.burnedTooltip}>· {burned.label} {t.profile.burned}</span>
+              <span title={t.profile.burnedTooltip}>· {t.profile.burnedWindows(burned.totalBurned)}</span>
             )}
             {nextReset && <span>· {t.profile.nextReset} {nextReset}</span>}
           </div>

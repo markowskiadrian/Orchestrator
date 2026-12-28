@@ -108,19 +108,27 @@ select:focus-visible {
 }
 
 .provider-monogram {
-  min-width: 24px;
+  width: 28px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0;
   flex: none;
   display: grid;
   place-items: center;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: var(--bg-well);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--ink-soft);
+}
+
+.nav-item__icon {
+  width: 28px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
 }
 
 .provider-monogram--codex.is-active {
