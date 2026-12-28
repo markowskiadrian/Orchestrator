@@ -48,9 +48,11 @@ describe("parseAntigravityOutput", () => {
     const snapshot = parseAntigravityOutput(sample);
     expect(snapshot.status).toBe("connected");
     expect(snapshot.groups).toHaveLength(2);
-    expect(snapshot.groups[0].name).toBe("Gemini Models");
+    expect(snapshot.groups[0].name).toBe("Gemini");
+    expect(snapshot.groups[0].description).toBeNull();
     expect(snapshot.groups[0].buckets[0].remainingPercent).toBeCloseTo(45.1, 1);
     expect(snapshot.groups[0].buckets[1].window).toBe("5h");
+    expect(snapshot.groups[1].name).toBe("Claude / GPT");
     expect(snapshot.groups[1].buckets[0].remainingPercent).toBe(100);
   });
 
@@ -69,6 +71,8 @@ Claude and GPT models  Weekly Limit Remaining     100%
     const snapshot = parseAntigravityOutput(text);
     expect(snapshot.status).toBe("connected");
     expect(snapshot.groups).toHaveLength(2);
+    expect(snapshot.groups[0].name).toBe("Gemini");
+    expect(snapshot.groups[1].name).toBe("Claude / GPT");
     expect(snapshot.groups[0].buckets[0].remainingPercent).toBe(45);
     expect(snapshot.groups[0].buckets[1].remainingPercent).toBe(33);
   });

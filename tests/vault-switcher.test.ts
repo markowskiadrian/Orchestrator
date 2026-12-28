@@ -72,7 +72,7 @@ describe("vault & atomic switcher", () => {
       expect(after[0].rawAuthJson).toBe(rotatedA);
       expect(fs.readFileSync(authPath, "utf8")).toBe(dataB);
 
-      saveVault({ accounts: after, settings: DEFAULT_SETTINGS }, vaultPath);
+      saveVault({ accounts: after, claudeAccounts: [], settings: DEFAULT_SETTINGS }, vaultPath);
       if (process.platform !== "win32") {
         const mode = fs.statSync(vaultPath).mode & 0o777;
         expect(mode).toBe(0o600);
@@ -117,9 +117,11 @@ describe("vault & atomic switcher", () => {
     expect(again.account.rawAuthJson).toBe(a2);
   });
 
-  it("migrates legacy refreshInterval setting safely", () => {
+  it("migrates legacy refreshInterval and sortMode safely", () => {
     expect(normalizeSettings({ refreshInterval: "fiveMinutes" }).refreshPolicy).toBe("onReset");
     expect(normalizeSettings({ refreshInterval: "manual" }).refreshPolicy).toBe("manual");
+    expect(normalizeSettings({ sortMode: "recommended" }).sortMode).toBe("soonestReset");
+    expect(normalizeSettings({ sortMode: "alphabetical" }).sortMode).toBe("alphabetical");
   });
 
   it("migrates legacy base64 rawAuthJSON vault entries", () => {

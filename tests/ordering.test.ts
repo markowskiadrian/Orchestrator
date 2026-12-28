@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
-  orderAccounts,
-  recommendedNextAccountId
+  orderAccounts
 } from "../electron/core/ordering";
 import type { CodexAccount } from "../electron/core/types";
 
@@ -13,7 +12,7 @@ function makeAccount(overrides: Partial<CodexAccount> & { label: string }): Code
     label: overrides.label,
     email: overrides.email ?? `${overrides.label.toLowerCase()}@example.test`,
     accountId: overrides.accountId ?? `acct_${overrides.label}`,
-    userId: overrides.userId ?? `user_${overrides.label}`,
+    userId: overrides.userId ?? `usr_${overrides.label}`,
     planType: overrides.planType ?? "plus",
     subscriptionUntil: null,
     rawAuthJson: "rawAuthJson" in overrides ? (overrides.rawAuthJson ?? null) : "{}",
@@ -29,37 +28,35 @@ describe("orderAccounts & reset scheduler", () => {
   const nowMs = 1800000000000;
   const iso = (offsetSec: number) => new Date(nowMs + offsetSec * 1000).toISOString();
 
-  it("pins active, then ready, linked-no-usage, unlinked slot, exhausted", () => {
-    const active = makeAccount({
-      label: "Active",
+  it("sorts by soonest reset without hoisting the active account", () => {
+    const beta = makeAccount({
+      label: "Beta",
       cachedUsage: {
         planType: "plus", allowed: true, limitReached: false, additionalLimits: [], fetchedAt: iso(0),
-        primaryWindow: { usedPercent: 80, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(3600) },
+        primaryWindow: { usedPercent: 80, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(7200) },
         secondaryWindow: null
       }
     });
-    const ready = makeAccount({
-      label: "Ready",
-      cachedUsage: {
-        planType: "plus", allowed: true, limitReached: false, additionalLimits: [], fetchedAt: iso(0),
-        primaryWindow: { usedPercent: 10, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(7200) },
-        secondaryWindow: null
-      }
-    });
-    const unknown = makeAccount({ label: "Unknown", cachedUsage: null });
-    const slot = makeAccount({ label: "Slot", rawAuthJson: null, cachedUsage: null });
-    const exhaustedSoon = makeAccount({
-      label: "ExhaustedSoon",
+    const alpha = makeAccount({
+      label: "Alpha",
       cachedUsage: {
         planType: "plus", allowed: false, limitReached: true, additionalLimits: [], fetchedAt: iso(0),
         primaryWindow: { usedPercent: 100, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(900) },
         secondaryWindow: null
       }
     });
+    const gamma = makeAccount({ label: "Gamma", rawAuthJson: null, cachedUsage: null });
 
-    const ordered = orderAccounts([exhaustedSoon, slot, unknown, ready, active], active.id, "recommended", nowMs);
-    expect(ordered.map((a) => a.label)).toEqual(["Active", "Ready", "Unknown", "Slot", "ExhaustedSoon"]);
-    expect(recommendedNextAccountId(ordered, active.id)).toBe(ready.id);
+    const ordered = orderAccounts([gamma, beta, alpha], "soonestReset", nowMs);
+    expect(ordered.map((a) => a.label)).toEqual(["Alpha", "Beta", "Gamma"]);
+  });
+
+  it("sorts alphabetically strictly A-Z", () => {
+    const z = makeAccount({ label: "Zeta" });
+    const a = makeAccount({ label: "Alpha" });
+    const m = makeAccount({ label: "Mu" });
+
+    expect(orderAccounts([z, m, a], "alphabetical", nowMs).map((x) => x.label)).toEqual(["Alpha", "Mu", "Zeta"]);
   });
 
   it("schedules single earliest reset check and skips manual policy", () => {
@@ -80,9 +77,15 @@ describe("orderAccounts & reset scheduler", () => {
       }
     });
     const slot = makeAccount({ label: "Slot", rawAuthJson: null, cachedUsage: null });
+    const candidates = [a, b, slot].map((x) => ({
+      id: x.id,
+      label: x.label,
+      isLinked: Boolean(x.rawAuthJson),
+      cachedUsage: x.cachedUsage
+    }));
 
-    expect(nextScheduledResetCheck([a, b, slot], "manual", nowMs)).toBeNull();
-    const next = nextScheduledResetCheck([a, b, slot], "onReset", nowMs);
+    expect(nextScheduledResetCheck(candidates, "manual", nowMs)).toBeNull();
+    const next = nextScheduledResetCheck(candidates, "onReset", nowMs);
     expect(next?.accountIds).toEqual(["A", "B"]);
     expect(Date.parse(next!.date)).toBe(nowMs + 1810 * 1000);
   });
@@ -113,8 +116,13 @@ describe("orderAccounts & reset scheduler", () => {
       }
     });
     const slot = makeAccount({ label: "Slot", rawAuthJson: null });
+    const candidates = [activeStale, idleFresh, idlePassed, slot].map((x) => ({
+      id: x.id,
+      isLinked: Boolean(x.rawAuthJson),
+      cachedUsage: x.cachedUsage
+    }));
 
-    const needed = accountsNeedingStartupRefresh([activeStale, idleFresh, idlePassed, slot], activeStale.id, "onReset", nowMs);
+    const needed = accountsNeedingStartupRefresh(candidates, activeStale.id, "onReset", nowMs);
     expect(needed.sort()).toEqual(["ActiveStale", "IdlePassed"]);
   });
 });
