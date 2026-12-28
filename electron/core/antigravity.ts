@@ -75,6 +75,13 @@ export function looksSignedOut(text: string): boolean {
   );
 }
 
+export function normalizeAntigravityGroupName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes("gemini")) return "Gemini";
+  if (lower.includes("claude") || lower.includes("gpt") || lower.includes("3p")) return "Claude / GPT";
+  return name.trim() || "Other";
+}
+
 /** Parses the live `agy usage --json` schema (`command.data.groups[].buckets[]`) with a plain-text fallback. */
 export function parseAntigravityOutput(
   stdout: string,
@@ -107,8 +114,7 @@ export function parseAntigravityOutput(
       const groups: AntigravityGroup[] = [];
       for (const rawGroup of rawGroups) {
         if (!isRecord(rawGroup)) continue;
-        const name = typeof rawGroup.name === "string" ? rawGroup.name : "Grupa modeli";
-        const groupDescription = typeof rawGroup.description === "string" ? rawGroup.description : null;
+        const name = normalizeAntigravityGroupName(typeof rawGroup.name === "string" ? rawGroup.name : "Other");
         const rawBuckets = Array.isArray(rawGroup.buckets) ? rawGroup.buckets : [];
 
         const buckets: AntigravityBucket[] = rawBuckets
@@ -143,7 +149,7 @@ export function parseAntigravityOutput(
           });
 
         if (buckets.length > 0) {
-          groups.push({ name, description: groupDescription, buckets });
+          groups.push({ name, description: null, buckets });
         }
       }
 
@@ -189,7 +195,7 @@ function parsePlainText(text: string, fetchedAt: string): AntigravitySnapshot {
       ? line.split("\t").map((p) => p.trim())
       : line.split(/\s{2,}/).map((p) => p.trim());
 
-    const groupName = parts[0] || "Antigravity";
+    const groupName = normalizeAntigravityGroupName(parts[0] || "Other");
     const bucketName = parts[1] || "Limit";
     const resetLabel = parts[3] && parts[3].trim() ? parts[3].trim() : null;
     const lowerBucket = bucketName.toLowerCase();

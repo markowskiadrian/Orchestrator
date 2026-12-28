@@ -84,16 +84,19 @@ export function updatingAuthTokens(
   return JSON.stringify(root, null, 2);
 }
 
-export function normalizeSettings(raw: Partial<AppSettings> & { refreshInterval?: string } | undefined): AppSettings {
+export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> & { refreshInterval?: string; sortMode?: string }) | undefined): AppSettings {
   if (!raw) return { ...DEFAULT_SETTINGS };
   let refreshPolicy = raw.refreshPolicy;
   if (!refreshPolicy && raw.refreshInterval) {
     refreshPolicy = raw.refreshInterval === "manual" ? "manual" : "onReset";
   }
   return {
+    language: raw.language === "pl" ? "pl" : "en",
     theme: raw.theme === "light" || raw.theme === "system" ? raw.theme : "dark",
     refreshPolicy: refreshPolicy === "manual" ? "manual" : "onReset",
-    sortMode: raw.sortMode === "soonestReset" ? "soonestReset" : "recommended",
+    // Migrate removed "recommended" mode to "soonestReset" so rows never jump around.
+    sortMode: raw.sortMode === "alphabetical" ? "alphabetical" : "soonestReset",
+    restartChatGPTOnSwitch: typeof raw.restartChatGPTOnSwitch === "boolean" ? raw.restartChatGPTOnSwitch : true,
     warmupMode: raw.warmupMode === "afterFiveHourReset" || raw.warmupMode === "dailyTime" || raw.warmupMode === "both"
       ? raw.warmupMode
       : "off",
@@ -146,17 +149,20 @@ function normalizeAccount(raw: Record<string, unknown>): CodexAccount {
 export function loadVault(vaultPath: string = getDefaultVaultPath()): VaultData {
   try {
     const raw = fs.readFileSync(vaultPath, "utf8");
-    const parsed = JSON.parse(raw) as { accounts?: unknown[]; settings?: Record<string, unknown> };
+    const parsed = JSON.parse(raw) as { accounts?: unknown[]; claudeAccounts?: unknown[]; settings?: Record<string, unknown> };
     return {
       accounts: Array.isArray(parsed.accounts)
         ? parsed.accounts
             .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
             .map(normalizeAccount)
         : [],
-      settings: normalizeSettings(parsed.settings as Partial<AppSettings> & { refreshInterval?: string })
+      claudeAccounts: Array.isArray(parsed.claudeAccounts)
+        ? (parsed.claudeAccounts as VaultData["claudeAccounts"])
+        : [],
+      settings: normalizeSettings(parsed.settings as Partial<AppSettings> & { refreshInterval?: string; sortMode?: string })
     };
   } catch {
-    return { accounts: [], settings: { ...DEFAULT_SETTINGS } };
+    return { accounts: [], claudeAccounts: [], settings: { ...DEFAULT_SETTINGS } };
   }
 }
 

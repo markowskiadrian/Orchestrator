@@ -1,8 +1,9 @@
+export type AppLanguage = "en" | "pl";
 export type AppTheme = "dark" | "light" | "system";
 export type RefreshPolicy = "onReset" | "manual";
-export type AccountSortMode = "recommended" | "soonestReset";
+export type AccountSortMode = "soonestReset" | "alphabetical";
 export type WarmupScheduleMode = "off" | "afterFiveHourReset" | "dailyTime" | "both";
-export type ActiveView = "overview" | "codex" | "antigravity" | "settings";
+export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "settings";
 
 export interface RateLimitWindow {
   usedPercent: number;
@@ -44,6 +45,16 @@ export interface CodexAccount {
   addedAt: string;
 }
 
+export interface ClaudeAccount {
+  id: string;
+  label: string;
+  email: string;
+  planType: string;
+  rawCredentialsJson: string | null;
+  cachedUsage: CodexUsageSnapshot | null;
+  addedAt: string;
+}
+
 export interface AntigravityBucket {
   id: string;
   label: string;
@@ -72,9 +83,11 @@ export interface AntigravitySnapshot {
 }
 
 export interface AppSettings {
+  language: AppLanguage;
   theme: AppTheme;
   refreshPolicy: RefreshPolicy;
   sortMode: AccountSortMode;
+  restartChatGPTOnSwitch: boolean;
   warmupMode: WarmupScheduleMode;
   dailyWarmupHour: number;
   dailyWarmupMinute: number;
@@ -84,6 +97,7 @@ export interface AppSettings {
 export interface DiagnosticsInfo {
   platform: string;
   codexPath: string | null;
+  claudePath: string | null;
   agyPath: string | null;
   authFilePath: string;
   authFileExists: boolean;
@@ -97,15 +111,18 @@ export interface ScheduledCheckInfo {
 }
 
 export interface OrchestratorState {
+  profileName: string;
   accounts: CodexAccount[];
   activeAccountId: string | null;
-  recommendedNextId: string | null;
+  claudeAccounts: ClaudeAccount[];
+  activeClaudeAccountId: string | null;
   antigravity: AntigravitySnapshot;
   settings: AppSettings;
   diagnostics: DiagnosticsInfo;
   nextScheduledCheck: ScheduledCheckInfo | null;
   isRefreshing: boolean;
   refreshingAccountIds: string[];
+  refreshingClaudeIds: string[];
   isRefreshingAntigravity: boolean;
   warmingAccountIds: string[];
   loggingInSlotId: string | null;
@@ -116,6 +133,7 @@ export interface OrchestratorState {
 
 export interface VaultData {
   accounts: CodexAccount[];
+  claudeAccounts: ClaudeAccount[];
   settings: AppSettings;
 }
 
@@ -145,6 +163,14 @@ export interface OrchestratorAPI {
   toggleWarmup: (accountId: string, enabled: boolean) => Promise<void>;
   exportAuth: (accountId: string) => Promise<boolean>;
   deleteAccount: (accountId: string) => Promise<void>;
+  addClaudePlaceholders: (entries: PlaceholderInput[]) => Promise<{ added: number }>;
+  importCurrentClaude: (label?: string) => Promise<boolean>;
+  importClaudeFile: (label?: string) => Promise<boolean>;
+  switchClaudeAccount: (accountId: string) => Promise<void>;
+  refreshClaudeAccount: (accountId: string) => Promise<void>;
+  renameClaudeAccount: (accountId: string, label: string) => Promise<void>;
+  deleteClaudeAccount: (accountId: string) => Promise<void>;
+  openClaudeLogin: () => Promise<void>;
   refreshAntigravity: () => Promise<void>;
   openAntigravityLogin: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -152,9 +178,11 @@ export interface OrchestratorAPI {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  language: "en",
   theme: "dark",
   refreshPolicy: "onReset",
-  sortMode: "recommended",
+  sortMode: "soonestReset",
+  restartChatGPTOnSwitch: true,
   warmupMode: "off",
   dailyWarmupHour: 7,
   dailyWarmupMinute: 30,

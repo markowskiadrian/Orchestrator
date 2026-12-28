@@ -1,15 +1,20 @@
-import type { AccountSortMode, CodexAccount, RefreshPolicy, ScheduledCheckInfo } from "./types";
+import type { AccountSortMode, CodexAccount, CodexUsageSnapshot, RefreshPolicy, ScheduledCheckInfo } from "./types";
 
 const RESET_BUFFER_MS = 10_000;
 const GROUP_WINDOW_MS = 15_000;
 const ACTIVE_STALE_MS = 5 * 60_000;
 
+export interface SortableQuotaItem {
+  id: string;
+  label: string;
+  cachedUsage: CodexUsageSnapshot | null;
+}
+
 export function remainingPercent(usedPercent: number): number {
   return Math.max(0, Math.min(100, 100 - usedPercent));
 }
 
-export function isAccountExhausted(account: CodexAccount): boolean {
-  const usage = account.cachedUsage;
+export function isUsageExhausted(usage: CodexUsageSnapshot | null): boolean {
   if (!usage) return false;
   if (usage.limitReached) return true;
   if (usage.primaryWindow && remainingPercent(usage.primaryWindow.usedPercent) <= 0) {
@@ -18,19 +23,11 @@ export function isAccountExhausted(account: CodexAccount): boolean {
   return false;
 }
 
-/** 0 = ready with headroom, 1 = linked without usage, 2 = unlinked slot awaiting OAuth, 3 = exhausted. */
-export function readinessTier(account: CodexAccount): number {
-  if (!account.rawAuthJson) return 2;
-  if (!account.cachedUsage) return 1;
-  if (isAccountExhausted(account)) return 3;
-  if (account.cachedUsage.primaryWindow && remainingPercent(account.cachedUsage.primaryWindow.usedPercent) > 0) {
-    return 0;
-  }
-  return 1;
+export function isAccountExhausted(account: CodexAccount): boolean {
+  return isUsageExhausted(account.cachedUsage);
 }
 
-export function resolveResetMs(account: CodexAccount, which: "primary" | "secondary"): number | null {
-  const usage = account.cachedUsage;
+export function resolveUsageResetMs(usage: CodexUsageSnapshot | null, which: "primary" | "secondary"): number | null {
   if (!usage) return null;
   const win = which === "primary" ? usage.primaryWindow : usage.secondaryWindow;
   if (!win) return null;
@@ -44,75 +41,44 @@ export function resolveResetMs(account: CodexAccount, which: "primary" | "second
   return null;
 }
 
-function soonestResetMs(account: CodexAccount): number | null {
-  const p = resolveResetMs(account, "primary");
-  const s = resolveResetMs(account, "secondary");
-  if (p !== null && s !== null) return Math.min(p, s);
-  return p ?? s;
+export function resolveResetMs(account: CodexAccount, which: "primary" | "secondary"): number | null {
+  return resolveUsageResetMs(account.cachedUsage, which);
 }
 
-export function orderAccounts(
-  accounts: CodexAccount[],
-  activeId: string | null,
-  mode: AccountSortMode,
-  nowMs: number = Date.now()
-): CodexAccount[] {
-  const active = accounts.find((a) => a.id === activeId) ?? null;
-  const inactive = accounts.filter((a) => a.id !== activeId);
-
-  const sorted = [...inactive].sort((a, b) => {
-    if (mode === "soonestReset") {
-      const ar = upcomingResetMs(a, nowMs) ?? Number.MAX_SAFE_INTEGER;
-      const br = upcomingResetMs(b, nowMs) ?? Number.MAX_SAFE_INTEGER;
-      if (ar !== br) return ar - br;
-      return a.label.localeCompare(b.label, "pl");
-    }
-
-    const ta = readinessTier(a);
-    const tb = readinessTier(b);
-    if (ta !== tb) return ta - tb;
-
-    if (ta === 0) {
-      const ap = a.cachedUsage?.primaryWindow ? remainingPercent(a.cachedUsage.primaryWindow.usedPercent) : 0;
-      const bp = b.cachedUsage?.primaryWindow ? remainingPercent(b.cachedUsage.primaryWindow.usedPercent) : 0;
-      if (ap !== bp) return bp - ap;
-
-      const as = a.cachedUsage?.secondaryWindow ? remainingPercent(a.cachedUsage.secondaryWindow.usedPercent) : 100;
-      const bs = b.cachedUsage?.secondaryWindow ? remainingPercent(b.cachedUsage.secondaryWindow.usedPercent) : 100;
-      if (as !== bs) return bs - as;
-
-      const ar = soonestResetMs(a) ?? Number.MAX_SAFE_INTEGER;
-      const br = soonestResetMs(b) ?? Number.MAX_SAFE_INTEGER;
-      if (ar !== br) return ar - br;
-    }
-
-    if (ta === 3) {
-      const ar = soonestResetMs(a) ?? Number.MAX_SAFE_INTEGER;
-      const br = soonestResetMs(b) ?? Number.MAX_SAFE_INTEGER;
-      if (ar !== br) return ar - br;
-    }
-
-    return a.label.localeCompare(b.label, "pl");
-  });
-
-  return active ? [active, ...sorted] : sorted;
-}
-
-function upcomingResetMs(account: CodexAccount, nowMs: number): number | null {
-  const p = resolveResetMs(account, "primary");
-  const s = resolveResetMs(account, "secondary");
+function upcomingResetMs(usage: CodexUsageSnapshot | null, nowMs: number): number | null {
+  const p = resolveUsageResetMs(usage, "primary");
+  const s = resolveUsageResetMs(usage, "secondary");
   if (p !== null && p > nowMs - 60_000) return p;
   if (s !== null && s > nowMs - 60_000) return s;
   return p ?? s;
 }
 
-export function recommendedNextAccountId(ordered: CodexAccount[], activeId: string | null): string | null {
-  return ordered.find((a) => a.id !== activeId && readinessTier(a) === 0)?.id ?? null;
+/**
+ * Sorts accounts strictly by soonest reset or alphabetically.
+ * The active account stays in its natural position so switching never shuffles rows under the user's cursor.
+ */
+export function orderAccounts<T extends SortableQuotaItem>(
+  accounts: T[],
+  mode: AccountSortMode,
+  nowMs: number = Date.now()
+): T[] {
+  return [...accounts].sort((a, b) => {
+    if (mode === "alphabetical") {
+      return a.label.localeCompare(b.label);
+    }
+
+    const ar = upcomingResetMs(a.cachedUsage, nowMs);
+    const br = upcomingResetMs(b.cachedUsage, nowMs);
+    if (ar !== null && br !== null && ar !== br) return ar - br;
+    if (ar !== null && br === null) return -1;
+    if (ar === null && br !== null) return 1;
+    return a.label.localeCompare(b.label);
+  });
 }
 
 /** Calculates the single earliest reset wakeup (+10s buffer) so Orchestrator never polls idly. */
 export function nextScheduledResetCheck(
-  accounts: CodexAccount[],
+  accounts: Array<{ id: string; label: string; isLinked: boolean; cachedUsage: CodexUsageSnapshot | null }>,
   policy: RefreshPolicy,
   nowMs: number = Date.now()
 ): ScheduledCheckInfo | null {
@@ -120,10 +86,12 @@ export function nextScheduledResetCheck(
 
   const candidates: Array<{ id: string; label: string; checkMs: number }> = [];
   for (const account of accounts) {
-    if (!account.rawAuthJson || !account.cachedUsage) continue;
+    if (!account.isLinked || !account.cachedUsage) continue;
     const fetchedMs = Date.parse(account.cachedUsage.fetchedAt);
-    const resets = [resolveResetMs(account, "primary"), resolveResetMs(account, "secondary")]
-      .filter((ms): ms is number => ms !== null && ms > nowMs - 60_000 && fetchedMs < ms);
+    const resets = [
+      resolveUsageResetMs(account.cachedUsage, "primary"),
+      resolveUsageResetMs(account.cachedUsage, "secondary")
+    ].filter((ms): ms is number => ms !== null && ms > nowMs - 60_000 && fetchedMs < ms);
 
     if (resets.length === 0) continue;
     const earliest = Math.min(...resets);
@@ -148,7 +116,7 @@ export function nextScheduledResetCheck(
 
 /** On startup, only refreshes linked accounts with missing cache, an elapsed reset, or a stale active session. */
 export function accountsNeedingStartupRefresh(
-  accounts: CodexAccount[],
+  accounts: Array<{ id: string; isLinked: boolean; cachedUsage: CodexUsageSnapshot | null }>,
   activeId: string | null,
   policy: RefreshPolicy,
   nowMs: number = Date.now()
@@ -157,15 +125,17 @@ export function accountsNeedingStartupRefresh(
 
   const result: string[] = [];
   for (const account of accounts) {
-    if (!account.rawAuthJson) continue;
+    if (!account.isLinked) continue;
     if (!account.cachedUsage) {
       result.push(account.id);
       continue;
     }
 
     const fetchedMs = Date.parse(account.cachedUsage.fetchedAt);
-    const hasElapsedReset = [resolveResetMs(account, "primary"), resolveResetMs(account, "secondary")]
-      .some((ms) => ms !== null && ms <= nowMs && fetchedMs < ms);
+    const hasElapsedReset = [
+      resolveUsageResetMs(account.cachedUsage, "primary"),
+      resolveUsageResetMs(account.cachedUsage, "secondary")
+    ].some((ms) => ms !== null && ms <= nowMs && fetchedMs < ms);
 
     if (hasElapsedReset) {
       result.push(account.id);

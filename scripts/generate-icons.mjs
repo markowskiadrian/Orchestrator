@@ -146,6 +146,8 @@ function buildIco(pngBuffers) {
 
 const png512 = renderIconPng(512);
 fs.writeFileSync(path.join(outDir, "icon.png"), png512);
+fs.mkdirSync(path.resolve("public"), { recursive: true });
+fs.writeFileSync(path.resolve("public/icon.png"), png512);
 
 const icoSizes = [16, 32, 48, 64, 128, 256].map((size) => ({ size, data: renderIconPng(size) }));
 fs.writeFileSync(path.join(outDir, "icon.ico"), buildIco(icoSizes));

@@ -38,7 +38,7 @@ export function getSearchDirectories(platform: NodeJS.Platform = process.platfor
   return [...new Set(dirs)];
 }
 
-export function resolveCli(name: "codex" | "agy", platform: NodeJS.Platform = process.platform): string | null {
+export function resolveCli(name: "codex" | "claude" | "agy", platform: NodeJS.Platform = process.platform): string | null {
   const dirs = getSearchDirectories(platform);
   const extensions = platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   const candidates: string[] = [];
