@@ -103,7 +103,31 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
       : "off",
     dailyWarmupHour: typeof raw.dailyWarmupHour === "number" ? raw.dailyWarmupHour : 7,
     dailyWarmupMinute: typeof raw.dailyWarmupMinute === "number" ? raw.dailyWarmupMinute : 30,
-    maskEmails: Boolean(raw.maskEmails)
+    maskEmails: Boolean(raw.maskEmails),
+    resetForecastEnabled: typeof raw.resetForecastEnabled === "boolean" ? raw.resetForecastEnabled : true,
+    resetBurnAlertsEnabled: typeof raw.resetBurnAlertsEnabled === "boolean" ? raw.resetBurnAlertsEnabled : true,
+    resetBurnThresholdPct:
+      typeof raw.resetBurnThresholdPct === "number" && Number.isFinite(raw.resetBurnThresholdPct)
+        ? Math.max(10, Math.min(90, Math.round(raw.resetBurnThresholdPct)))
+        : 35,
+    widgetVisible: typeof raw.widgetVisible === "boolean" ? raw.widgetVisible : false,
+    widgetMode: raw.widgetMode === "advanced" ? "advanced" : "compact",
+    widgetAlwaysOnTop: typeof raw.widgetAlwaysOnTop === "boolean" ? raw.widgetAlwaysOnTop : false,
+    widgetPosition:
+      raw.widgetPosition &&
+      typeof raw.widgetPosition === "object" &&
+      !Array.isArray(raw.widgetPosition) &&
+      typeof raw.widgetPosition.x === "number" &&
+      Number.isFinite(raw.widgetPosition.x) &&
+      typeof raw.widgetPosition.y === "number" &&
+      Number.isFinite(raw.widgetPosition.y)
+        ? { x: Math.round(raw.widgetPosition.x), y: Math.round(raw.widgetPosition.y) }
+        : null,
+    autoCheckUpdates: typeof raw.autoCheckUpdates === "boolean" ? raw.autoCheckUpdates : true,
+    weeklyPctPerFiveHour:
+      typeof raw.weeklyPctPerFiveHour === "number" && Number.isFinite(raw.weeklyPctPerFiveHour)
+        ? Math.max(5, Math.min(50, Math.round(raw.weeklyPctPerFiveHour)))
+        : 16
   };
 }
 

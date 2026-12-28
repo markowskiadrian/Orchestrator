@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
+import { autoUpdater } from "electron-updater";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,6 +15,13 @@ import {
   writeLiveClaudeCredentials
 } from "./core/claude";
 import { resolveCli } from "./core/cli-resolver";
+import {
+  createIdleForecastSnapshot,
+  evaluateBurnReminder,
+  fetchCodexResetForecast,
+  FORECAST_REFRESH_INTERVAL_MS,
+  MIN_FORECAST_POLL_MS
+} from "./core/codex-reset-forecast";
 import { fetchCodexUsage } from "./core/codex-usage";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
 import {
@@ -31,13 +39,19 @@ import {
   syncActiveTokensBack
 } from "./core/switcher";
 import type {
+  ActiveView,
   AntigravitySnapshot,
   AppSettings,
+  AppUpdateState,
+  BurnAlertLevel,
   ClaudeAccount,
   CodexAccount,
+  CodexResetForecastSnapshot,
   OrchestratorState,
-  PlaceholderInput
+  PlaceholderInput,
+  WidgetMode
 } from "./core/types";
+import { checkGitHubLatestRelease, createInitialUpdateState, GITHUB_RELEASES_PAGE } from "./core/updater";
 import {
   addPlaceholderAccounts,
   getDefaultVaultPath,
@@ -48,8 +62,13 @@ import {
 } from "./core/vault";
 
 const WARMUP_COOLDOWN_MS = 30 * 60_000;
+const WIDGET_SIZES: Record<WidgetMode, { width: number; height: number }> = {
+  compact: { width: 312, height: 146 },
+  advanced: { width: 356, height: 460 }
+};
 
 let mainWindow: BrowserWindow | null = null;
+let widgetWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 
@@ -66,6 +85,14 @@ let antigravity: AntigravitySnapshot = {
   errorMessage: null,
   fetchedAt: new Date().toISOString()
 };
+let resetForecast: CodexResetForecastSnapshot = createIdleForecastSnapshot();
+let isRefreshingForecast = false;
+let lastForecastAttemptMs = 0;
+let lastNotifiedBurnLevel: BurnAlertLevel = "none";
+
+const canAutoInstallUpdates = app.isPackaged && process.platform === "win32";
+let updateState: AppUpdateState = createInitialUpdateState(app.getVersion(), canAutoInstallUpdates);
+let updaterConfigured = false;
 
 let isRefreshing = false;
 const refreshingAccountIds = new Set<string>();
@@ -80,7 +107,9 @@ let statusMessage: string | null = null;
 let errorMessage: string | null = null;
 let statusTimer: NodeJS.Timeout | null = null;
 let resetTimer: NodeJS.Timeout | null = null;
+let forecastTimer: NodeJS.Timeout | null = null;
 let dailyWarmupTimer: NodeJS.Timeout | null = null;
+let widgetSaveTimer: NodeJS.Timeout | null = null;
 let lastDailyWarmupDay: string | null = null;
 
 function isPl(): boolean {
@@ -89,8 +118,7 @@ function isPl(): boolean {
 
 function getProfileName(): string {
   try {
-    const info = os.userInfo();
-    return info.username || "Local";
+    return os.userInfo().username || "Local";
   } catch {
     return "Local";
   }
@@ -125,6 +153,7 @@ function buildState(): OrchestratorState {
   const orderedCodex = orderAccounts(accounts, settings.sortMode);
   const orderedClaude = orderAccounts(claudeAccounts, settings.sortMode);
   const authPath = getCodexAuthPath();
+  const burnReminder = evaluateBurnReminder(resetForecast, orderedCodex, activeAccountId, settings);
 
   return {
     profileName: settings.profileName.trim() || getProfileName(),
@@ -144,6 +173,11 @@ function buildState(): OrchestratorState {
       vaultFilePath: getDefaultVaultPath()
     },
     nextScheduledCheck: nextScheduledResetCheck(getAllResetCandidates(), settings.refreshPolicy),
+    resetForecast,
+    isRefreshingForecast,
+    burnReminder,
+    widgetOpen: Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
+    updateState,
     isRefreshing,
     refreshingAccountIds: [...refreshingAccountIds],
     refreshingClaudeIds: [...refreshingClaudeIds],
@@ -160,6 +194,9 @@ function emitState(): void {
   const state = buildState();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("state:changed", state);
+  }
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.send("state:changed", state);
   }
   updateTrayMenu();
 }
@@ -201,7 +238,6 @@ function syncLiveAccount(): boolean {
     }
   }
 
-  // Only import Claude if local credentials already exist; never create empty entries unprompted.
   const liveClaude = readLiveClaudeCredentials();
   if (liveClaude && claudeAccounts.length === 0) {
     try {
@@ -231,6 +267,67 @@ function setStatus(msg: string): void {
 function setError(msg: string | null): void {
   errorMessage = msg;
   emitState();
+}
+
+function maybeNotifyBurnAlert(): void {
+  if (!settings.resetBurnAlertsEnabled || !Notification.isSupported()) return;
+  const reminder = evaluateBurnReminder(resetForecast, accounts, activeAccountId, settings);
+  const rank: Record<BurnAlertLevel, number> = { none: 0, watch: 1, burnSoon: 2, burnNow: 3 };
+  if (rank[reminder.level] <= rank[lastNotifiedBurnLevel]) {
+    if (rank[reminder.level] < 2) lastNotifiedBurnLevel = reminder.level;
+    return;
+  }
+
+  if (reminder.level === "burnNow" || reminder.level === "burnSoon") {
+    lastNotifiedBurnLevel = reminder.level;
+    const prob = reminder.effectiveProb24h ?? 0;
+    const title = reminder.level === "burnNow"
+      ? (isPl() ? "Reset Codex bardzo blisko" : "Codex reset likely soon")
+      : (isPl() ? "Warto zużyć limit Codex" : "Consider using Codex quota");
+    const body = isPl()
+      ? `Prawdopodobieństwo 24h: ${prob}% · ${reminder.accountsWithHeadroom} kont z zapasem.`
+      : `24h probability: ${prob}% · ${reminder.accountsWithHeadroom} account(s) with headroom.`;
+    const notification = new Notification({ title, body });
+    notification.on("click", () => showMainWindow("codex"));
+    notification.show();
+  }
+}
+
+async function refreshResetForecast(force: boolean = false): Promise<void> {
+  if (isRefreshingForecast) return;
+  if (!settings.resetForecastEnabled && !force) return;
+  const now = Date.now();
+  if (!force && now - lastForecastAttemptMs < MIN_FORECAST_POLL_MS) return;
+
+  lastForecastAttemptMs = now;
+  isRefreshingForecast = true;
+  emitState();
+
+  try {
+    resetForecast = await fetchCodexResetForecast();
+    maybeNotifyBurnAlert();
+  } catch (err) {
+    resetForecast = {
+      ...resetForecast,
+      status: "error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      fetchedAt: new Date().toISOString()
+    };
+  } finally {
+    isRefreshingForecast = false;
+    emitState();
+  }
+}
+
+function scheduleForecastRefresh(): void {
+  if (forecastTimer) {
+    clearInterval(forecastTimer);
+    forecastTimer = null;
+  }
+  if (!settings.resetForecastEnabled) return;
+  forecastTimer = setInterval(() => {
+    void refreshResetForecast(false);
+  }, FORECAST_REFRESH_INTERVAL_MS);
 }
 
 function scheduleNextReset(): void {
@@ -279,6 +376,92 @@ function scheduleDailyWarmup(): void {
     }
     scheduleDailyWarmup();
   }, delay);
+}
+
+function configureAutoUpdater(): void {
+  if (updaterConfigured || !canAutoInstallUpdates) return;
+  updaterConfigured = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("download-progress", (info) => {
+    updateState = {
+      ...updateState,
+      status: "downloading",
+      progress: Math.round(info.percent)
+    };
+    emitState();
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    updateState = {
+      ...updateState,
+      status: "downloaded",
+      latestVersion: info.version,
+      progress: 100
+    };
+    emitState();
+  });
+
+  autoUpdater.on("error", (err) => {
+    updateState = {
+      ...updateState,
+      status: "error",
+      errorMessage: err.message
+    };
+    emitState();
+  });
+}
+
+async function checkForUpdates(): Promise<void> {
+  if (updateState.status === "checking" || updateState.status === "downloading") return;
+  updateState = { ...updateState, status: "checking", errorMessage: null };
+  emitState();
+
+  try {
+    if (canAutoInstallUpdates) {
+      configureAutoUpdater();
+      const result = await autoUpdater.checkForUpdates();
+      const latest = result?.updateInfo?.version ?? app.getVersion();
+      const available = Boolean(result && result.updateInfo.version !== app.getVersion());
+      updateState = {
+        ...updateState,
+        status: available ? "available" : "upToDate",
+        latestVersion: latest,
+        releaseUrl: GITHUB_RELEASES_PAGE,
+        checkedAt: new Date().toISOString()
+      };
+    } else {
+      updateState = await checkGitHubLatestRelease(app.getVersion(), false);
+    }
+  } catch (err) {
+    updateState = {
+      ...updateState,
+      status: "error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      checkedAt: new Date().toISOString()
+    };
+  }
+  emitState();
+}
+
+async function downloadUpdate(): Promise<void> {
+  if (!canAutoInstallUpdates) {
+    const url = updateState.releaseUrl || GITHUB_RELEASES_PAGE;
+    await shell.openExternal(url);
+    return;
+  }
+  configureAutoUpdater();
+  updateState = { ...updateState, status: "downloading", progress: 0, errorMessage: null };
+  emitState();
+  await autoUpdater.downloadUpdate();
+}
+
+function installUpdate(): void {
+  if (canAutoInstallUpdates && updateState.status === "downloaded") {
+    isQuitting = true;
+    autoUpdater.quitAndInstall();
+  }
 }
 
 async function refreshAccounts(ids: string[]): Promise<void> {
@@ -374,7 +557,8 @@ async function refreshAll(): Promise<void> {
   await Promise.all([
     refreshAccounts(accounts.map((a) => a.id)),
     refreshClaudeAccounts(claudeAccounts.map((a) => a.id)),
-    refreshAntigravity()
+    refreshAntigravity(),
+    settings.resetForecastEnabled ? refreshResetForecast(true) : Promise.resolve()
   ]);
 
   isRefreshing = false;
@@ -398,7 +582,8 @@ async function refreshStartupNeeded(): Promise<void> {
   await Promise.all([
     codexNeeded.length > 0 ? refreshAccounts(codexNeeded) : Promise.resolve(),
     claudeNeeded.length > 0 ? refreshClaudeAccounts(claudeNeeded) : Promise.resolve(),
-    settings.refreshPolicy === "onReset" ? refreshAntigravity() : Promise.resolve()
+    settings.refreshPolicy === "onReset" ? refreshAntigravity() : Promise.resolve(),
+    settings.resetForecastEnabled ? refreshResetForecast(true) : Promise.resolve()
   ]);
   scheduleNextReset();
   await evaluateAfterResetWarmup();
@@ -543,6 +728,116 @@ async function performCodexSwitch(accountId: string): Promise<void> {
   }
 }
 
+function clampWidgetPosition(pos: { x: number; y: number } | null, size: { width: number; height: number }): { x: number; y: number } {
+  const primary = screen.getPrimaryDisplay().workArea;
+  const fallback = {
+    x: primary.x + primary.width - size.width - 20,
+    y: primary.y + 20
+  };
+  if (!pos) return fallback;
+
+  const targetDisplay = screen.getDisplayNearestPoint(pos).workArea;
+  const x = Math.max(targetDisplay.x, Math.min(pos.x, targetDisplay.x + targetDisplay.width - size.width));
+  const y = Math.max(targetDisplay.y, Math.min(pos.y, targetDisplay.y + targetDisplay.height - size.height));
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+function createWidgetWindow(): BrowserWindow {
+  const size = WIDGET_SIZES[settings.widgetMode];
+  const pos = clampWidgetPosition(settings.widgetPosition, size);
+
+  const win = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
+    width: size.width,
+    height: size.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: true,
+    show: false,
+    alwaysOnTop: settings.widgetAlwaysOnTop,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  if (process.platform === "darwin") {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  }
+
+  win.once("ready-to-show", () => {
+    win.showInactive();
+  });
+
+  win.on("moved", () => {
+    if (widgetSaveTimer) clearTimeout(widgetSaveTimer);
+    widgetSaveTimer = setTimeout(() => {
+      if (win.isDestroyed()) return;
+      const [x, y] = win.getPosition();
+      settings = { ...settings, widgetPosition: { x, y } };
+      persistVault();
+    }, 250);
+  });
+
+  win.on("closed", () => {
+    widgetWindow = null;
+    if (!isQuitting) {
+      settings = { ...settings, widgetVisible: false };
+      persistVault();
+      emitState();
+    }
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void win.loadURL(`${devUrl}#widget`);
+  } else {
+    void win.loadFile(path.join(__dirname, "..", "dist", "index.html"), { hash: "widget" });
+  }
+
+  widgetWindow = win;
+  return win;
+}
+
+function setWidgetVisible(visible: boolean): boolean {
+  if (visible) {
+    if (!widgetWindow || widgetWindow.isDestroyed()) {
+      createWidgetWindow();
+    } else {
+      widgetWindow.showInactive();
+    }
+    settings = { ...settings, widgetVisible: true };
+  } else {
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.close();
+    }
+    settings = { ...settings, widgetVisible: false };
+  }
+  persistVault();
+  emitState();
+  return visible;
+}
+
+function applyWidgetMode(mode: WidgetMode): void {
+  settings = { ...settings, widgetMode: mode };
+  persistVault();
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    const size = WIDGET_SIZES[mode];
+    const [curX, curY] = widgetWindow.getPosition();
+    const clamped = clampWidgetPosition({ x: curX, y: curY }, size);
+    widgetWindow.setBounds({ x: clamped.x, y: clamped.y, width: size.width, height: size.height }, true);
+  }
+  emitState();
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
   const active = accounts.find((a) => a.id === activeAccountId) ?? null;
@@ -568,8 +863,16 @@ function updateTrayMenu(): void {
     };
   });
 
+  const widgetOpen = Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible());
+
   const menu = Menu.buildFromTemplate([
-    { label: isPl() ? "Otwórz Orchestrator" : "Open Orchestrator", click: showMainWindow },
+    { label: isPl() ? "Otwórz Orchestrator" : "Open Orchestrator", click: () => showMainWindow() },
+    {
+      label: widgetOpen
+        ? (isPl() ? "Ukryj widget pulpitu" : "Hide desktop widget")
+        : (isPl() ? "Pokaż widget pulpitu" : "Show desktop widget"),
+      click: () => setWidgetVisible(!widgetOpen)
+    },
     { type: "separator" },
     ...(accountItems.length > 0
       ? accountItems
@@ -587,14 +890,17 @@ function updateTrayMenu(): void {
   tray.setContextMenu(menu);
 }
 
-function showMainWindow(): void {
+function showMainWindow(view?: ActiveView): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
-    return;
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   }
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  if (view && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("navigate:view", view);
+  }
 }
 
 function applyWindowThemeOverlay(): void {
@@ -602,9 +908,9 @@ function applyWindowThemeOverlay(): void {
   const dark =
     settings.theme === "dark" || (settings.theme === "system" && nativeTheme.shouldUseDarkColors);
   mainWindow.setTitleBarOverlay({
-    color: dark ? "#161719" : "#f0f0ef",
+    color: dark ? "#111214" : "#fafafa",
     symbolColor: dark ? "#e7e9eb" : "#202020",
-    height: 44
+    height: 48
   });
 }
 
@@ -614,7 +920,7 @@ function createMainWindow(): void {
 
   mainWindow = new BrowserWindow({
     width: 980,
-    height: 660,
+    height: 680,
     minWidth: 740,
     minHeight: 500,
     show: false,
@@ -623,9 +929,9 @@ function createMainWindow(): void {
     ...(process.platform === "win32"
       ? {
           titleBarOverlay: {
-            color: dark ? "#161719" : "#f0f0ef",
+            color: dark ? "#111214" : "#fafafa",
             symbolColor: dark ? "#e7e9eb" : "#202020",
-            height: 44
+            height: 48
           }
         }
       : { trafficLightPosition: { x: 14, y: 15 } }),
@@ -903,12 +1209,61 @@ function registerIpc(): void {
     openTerminalCommand("agy login");
   });
 
+  // Forecast, widget, navigation & updater handlers
+  ipcMain.handle("forecast:refresh", async () => {
+    await refreshResetForecast(true);
+  });
+
+  ipcMain.handle("widget:toggle", (_event, visible?: boolean) => {
+    const current = Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible());
+    return setWidgetVisible(typeof visible === "boolean" ? visible : !current);
+  });
+
+  ipcMain.handle("widget:set-mode", (_event, mode: WidgetMode) => {
+    applyWidgetMode(mode);
+  });
+
+  ipcMain.handle("widget:set-pos", (_event, pos: { x: number; y: number }) => {
+    settings = { ...settings, widgetPosition: pos };
+    persistVault();
+  });
+
+  ipcMain.handle("window:focus-main", (_event, view?: ActiveView) => {
+    showMainWindow(view);
+  });
+
+  ipcMain.handle("shell:open-external", async (_event, rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+      await shell.openExternal(parsed.toString());
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle("updater:check", async () => {
+    await checkForUpdates();
+  });
+
+  ipcMain.handle("updater:download", async () => {
+    await downloadUpdate();
+  });
+
+  ipcMain.handle("updater:install", () => {
+    installUpdate();
+  });
+
   ipcMain.handle("settings:update", (_event, patch: Partial<AppSettings>) => {
     const prevPolicy = settings.refreshPolicy;
     const prevWarmup = settings.warmupMode;
     const prevHour = settings.dailyWarmupHour;
     const prevMin = settings.dailyWarmupMinute;
     const prevTheme = settings.theme;
+    const prevForecast = settings.resetForecastEnabled;
+    const prevWidgetMode = settings.widgetMode;
+    const prevWidgetTop = settings.widgetAlwaysOnTop;
 
     settings = { ...settings, ...patch };
     persistVault();
@@ -922,6 +1277,19 @@ function registerIpc(): void {
       scheduleDailyWarmup();
     }
     if (settings.theme !== prevTheme) applyWindowThemeOverlay();
+    if (settings.resetForecastEnabled !== prevForecast) {
+      scheduleForecastRefresh();
+      if (settings.resetForecastEnabled) void refreshResetForecast(true);
+    }
+    if (settings.widgetMode !== prevWidgetMode && widgetWindow && !widgetWindow.isDestroyed()) {
+      const size = WIDGET_SIZES[settings.widgetMode];
+      const [curX, curY] = widgetWindow.getPosition();
+      const clamped = clampWidgetPosition({ x: curX, y: curY }, size);
+      widgetWindow.setBounds({ x: clamped.x, y: clamped.y, width: size.width, height: size.height }, true);
+    }
+    if (settings.widgetAlwaysOnTop !== prevWidgetTop && widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.setAlwaysOnTop(settings.widgetAlwaysOnTop, "floating");
+    }
     emitState();
   });
 
@@ -948,7 +1316,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", showMainWindow);
+  app.on("second-instance", () => showMainWindow());
 
   app.whenReady().then(() => {
     const vault = loadVault();
@@ -962,23 +1330,34 @@ if (!gotLock) {
     registerIpc();
 
     tray = new Tray(createTrayIcon());
-    tray.on("double-click", showMainWindow);
+    tray.on("double-click", () => showMainWindow());
     updateTrayMenu();
 
     createMainWindow();
+    if (settings.widgetVisible) {
+      createWidgetWindow();
+    }
+
     scheduleDailyWarmup();
+    scheduleForecastRefresh();
     void refreshStartupNeeded();
+
+    if (settings.autoCheckUpdates) {
+      setTimeout(() => void checkForUpdates(), 6000);
+    }
   });
 
   app.on("before-quit", () => {
     isQuitting = true;
     oauthAbortController?.abort();
     if (resetTimer) clearTimeout(resetTimer);
+    if (forecastTimer) clearInterval(forecastTimer);
     if (dailyWarmupTimer) clearTimeout(dailyWarmupTimer);
     if (statusTimer) clearTimeout(statusTimer);
+    if (widgetSaveTimer) clearTimeout(widgetSaveTimer);
   });
 
-  app.on("activate", showMainWindow);
+  app.on("activate", () => showMainWindow());
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin" && !tray) {

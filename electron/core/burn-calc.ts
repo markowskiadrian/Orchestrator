@@ -1,0 +1,91 @@
+import type { CodexAccount } from "./types";
+import { remainingPercent } from "./ordering";
+
+const FIVE_HOURS_MS = 5 * 3_600_000;
+
+export interface BurnWindowsEstimate {
+  weeklyRemainingPct: number;
+  windowsNeeded: number;
+  windowsAvailable: number | null;
+  atRisk: boolean;
+  label: string;
+}
+
+/**
+ * Estimates how many full 5-hour windows are needed to consume the remaining weekly quota
+ * and compares that against the number of full 5-hour cycles left before the weekly reset.
+ */
+export function computeWeeklyBurnWindows(params: {
+  weeklyRemainingPct: number | null;
+  weeklyResetAt: string | null;
+  weeklyResetAfterSeconds?: number | null;
+  weeklyPctPerFiveHour: number;
+  nowMs?: number;
+}): BurnWindowsEstimate | null {
+  const { weeklyRemainingPct, weeklyResetAt, weeklyResetAfterSeconds, nowMs = Date.now() } = params;
+  if (weeklyRemainingPct === null || !Number.isFinite(weeklyRemainingPct) || weeklyRemainingPct <= 0) {
+    return null;
+  }
+
+  const pctPerWindow = Math.max(5, Math.min(50, params.weeklyPctPerFiveHour || 16));
+  const rawNeeded = weeklyRemainingPct / pctPerWindow;
+  const windowsNeeded = Math.round(rawNeeded * 10) / 10;
+
+  let resetMs: number | null = null;
+  if (weeklyResetAt) {
+    const parsed = Date.parse(weeklyResetAt);
+    if (Number.isFinite(parsed)) resetMs = parsed;
+  } else if (typeof weeklyResetAfterSeconds === "number" && Number.isFinite(weeklyResetAfterSeconds)) {
+    resetMs = nowMs + weeklyResetAfterSeconds * 1000;
+  }
+
+  let windowsAvailable: number | null = null;
+  if (resetMs !== null) {
+    const remainingMs = Math.max(0, resetMs - nowMs);
+    windowsAvailable = Math.floor(remainingMs / FIVE_HOURS_MS);
+  }
+
+  const formatted = Number.isInteger(windowsNeeded) || Math.abs(windowsNeeded - Math.round(windowsNeeded)) < 0.05
+    ? `${Math.round(windowsNeeded)}`
+    : windowsNeeded.toFixed(1);
+
+  return {
+    weeklyRemainingPct: Math.round(weeklyRemainingPct),
+    windowsNeeded,
+    windowsAvailable,
+    atRisk: windowsAvailable !== null && windowsNeeded > windowsAvailable,
+    label: `~${formatted}×5h`
+  };
+}
+
+export function computePoolBurnWindows(
+  accounts: CodexAccount[],
+  weeklyPctPerFiveHour: number,
+  nowMs: number = Date.now()
+): { totalNeeded: number; atRiskCount: number; accountCount: number } {
+  let total = 0;
+  let atRiskCount = 0;
+  let accountCount = 0;
+
+  for (const account of accounts) {
+    if (!account.rawAuthJson || !account.cachedUsage?.secondaryWindow) continue;
+    const weekly = account.cachedUsage.secondaryWindow;
+    const estimate = computeWeeklyBurnWindows({
+      weeklyRemainingPct: remainingPercent(weekly.usedPercent),
+      weeklyResetAt: weekly.resetAt,
+      weeklyResetAfterSeconds: weekly.resetAfterSeconds,
+      weeklyPctPerFiveHour,
+      nowMs
+    });
+    if (!estimate) continue;
+    total += estimate.windowsNeeded;
+    if (estimate.atRisk) atRiskCount += 1;
+    accountCount += 1;
+  }
+
+  return {
+    totalNeeded: Math.round(total * 10) / 10,
+    atRiskCount,
+    accountCount
+  };
+}

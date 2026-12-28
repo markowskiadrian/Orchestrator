@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AppSettings, OrchestratorAPI, OrchestratorState, PlaceholderInput } from "./core/types";
+import type { ActiveView, AppSettings, OrchestratorAPI, OrchestratorState, PlaceholderInput, WidgetMode } from "./core/types";
 
 const api: OrchestratorAPI = {
   getState: () => ipcRenderer.invoke("state:get"),
@@ -34,6 +34,22 @@ const api: OrchestratorAPI = {
   openClaudeLogin: () => ipcRenderer.invoke("claude:open-login"),
   refreshAntigravity: () => ipcRenderer.invoke("antigravity:refresh"),
   openAntigravityLogin: () => ipcRenderer.invoke("antigravity:open-login"),
+  refreshResetForecast: () => ipcRenderer.invoke("forecast:refresh"),
+  toggleWidget: (visible?: boolean) => ipcRenderer.invoke("widget:toggle", visible),
+  setWidgetMode: (mode: WidgetMode) => ipcRenderer.invoke("widget:set-mode", mode),
+  setWidgetBounds: (pos: { x: number; y: number }) => ipcRenderer.invoke("widget:set-pos", pos),
+  focusMainWindow: (view?: ActiveView) => ipcRenderer.invoke("window:focus-main", view),
+  openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
+  onNavigateView: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, view: ActiveView) => {
+      listener(view);
+    };
+    ipcRenderer.on("navigate:view", handler);
+    return () => ipcRenderer.removeListener("navigate:view", handler);
+  },
+  checkForUpdates: () => ipcRenderer.invoke("updater:check"),
+  downloadUpdate: () => ipcRenderer.invoke("updater:download"),
+  installUpdate: () => ipcRenderer.invoke("updater:install"),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("settings:update", patch),
   clearError: () => ipcRenderer.invoke("error:clear")
 };

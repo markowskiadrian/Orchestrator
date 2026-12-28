@@ -4,6 +4,10 @@ copyright: Copyright © 2026 Adrian Markowski
 directories:
   output: release
   buildResources: build-assets
+publish:
+  provider: github
+  owner: markowskiadrian
+  repo: Orchestrator
 files:
   - dist/**/*
   - dist-electron/**/*

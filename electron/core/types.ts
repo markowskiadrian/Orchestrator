@@ -4,6 +4,78 @@ export type RefreshPolicy = "onReset" | "manual";
 export type AccountSortMode = "soonestReset" | "alphabetical";
 export type WarmupScheduleMode = "off" | "afterFiveHourReset" | "dailyTime" | "both";
 export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "settings";
+export type ForecastConfidence = "low" | "medium" | "high" | "unknown";
+export type BurnAlertLevel = "none" | "watch" | "burnSoon" | "burnNow";
+export type WidgetMode = "compact" | "advanced";
+export type UpdateStatus = "idle" | "checking" | "available" | "downloading" | "downloaded" | "upToDate" | "error";
+
+export interface AppUpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseUrl: string | null;
+  releaseNotes: string | null;
+  progress: number | null;
+  canAutoInstall: boolean;
+  errorMessage: string | null;
+  checkedAt: string | null;
+}
+
+export interface ForecastTimeWindow {
+  startHourUtc: number;
+  endHourUtc: number;
+  label: string;
+}
+
+export interface ForecastSignal {
+  kind: "official" | "tease" | "commitment";
+  summary: string;
+  url: string | null;
+  windowLabel: string | null;
+  detectedAt: string | null;
+}
+
+export interface CodexResetForecastSnapshot {
+  status: "idle" | "ok" | "error";
+  mode: string;
+  updatedAt: string | null;
+  fetchedAt: string | null;
+  errorMessage: string | null;
+  probability24h: number | null;
+  probability48h: number | null;
+  outlook24h: number | null;
+  outlook48h: number | null;
+  confidence: ForecastConfidence;
+  lastResetAt: string | null;
+  ageDays: number | null;
+  medianIntervalDays: number | null;
+  accelerating: boolean;
+  typicalWindow: ForecastTimeWindow | null;
+  estimatedNextStartAt: string | null;
+  estimatedNextEndAt: string | null;
+  isEstimatedOverdue: boolean;
+  contextState: string | null;
+  activeSignal: ForecastSignal | null;
+  latestAlertUrl: string | null;
+}
+
+export interface BurnCandidate {
+  accountId: string;
+  label: string;
+  remaining5h: number | null;
+  remaining7d: number | null;
+  isActive: boolean;
+}
+
+export interface BurnReminderSummary {
+  level: BurnAlertLevel;
+  effectiveProb24h: number | null;
+  effectiveProb48h: number | null;
+  accountsWithHeadroom: number;
+  avgRemainingPct: number | null;
+  bestCandidate: BurnCandidate | null;
+  reasonKey: "signal" | "threshold" | "overdue" | "upcoming" | "watch" | "calm";
+}
 
 export interface RateLimitWindow {
   usedPercent: number;
@@ -93,6 +165,15 @@ export interface AppSettings {
   dailyWarmupHour: number;
   dailyWarmupMinute: number;
   maskEmails: boolean;
+  resetForecastEnabled: boolean;
+  resetBurnAlertsEnabled: boolean;
+  resetBurnThresholdPct: number;
+  widgetVisible: boolean;
+  widgetMode: WidgetMode;
+  widgetAlwaysOnTop: boolean;
+  widgetPosition: { x: number; y: number } | null;
+  autoCheckUpdates: boolean;
+  weeklyPctPerFiveHour: number;
 }
 
 export interface DiagnosticsInfo {
@@ -121,6 +202,11 @@ export interface OrchestratorState {
   settings: AppSettings;
   diagnostics: DiagnosticsInfo;
   nextScheduledCheck: ScheduledCheckInfo | null;
+  resetForecast: CodexResetForecastSnapshot;
+  isRefreshingForecast: boolean;
+  burnReminder: BurnReminderSummary;
+  widgetOpen: boolean;
+  updateState: AppUpdateState;
   isRefreshing: boolean;
   refreshingAccountIds: string[];
   refreshingClaudeIds: string[];
@@ -174,6 +260,16 @@ export interface OrchestratorAPI {
   openClaudeLogin: () => Promise<void>;
   refreshAntigravity: () => Promise<void>;
   openAntigravityLogin: () => Promise<void>;
+  refreshResetForecast: () => Promise<void>;
+  toggleWidget: (visible?: boolean) => Promise<boolean>;
+  setWidgetMode: (mode: WidgetMode) => Promise<void>;
+  setWidgetBounds: (pos: { x: number; y: number }) => Promise<void>;
+  focusMainWindow: (view?: ActiveView) => Promise<void>;
+  openExternal: (url: string) => Promise<boolean>;
+  onNavigateView: (listener: (view: ActiveView) => void) => () => void;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   clearError: () => Promise<void>;
 }
@@ -188,5 +284,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   warmupMode: "off",
   dailyWarmupHour: 7,
   dailyWarmupMinute: 30,
-  maskEmails: false
+  maskEmails: false,
+  resetForecastEnabled: true,
+  resetBurnAlertsEnabled: true,
+  resetBurnThresholdPct: 35,
+  widgetVisible: false,
+  widgetMode: "compact",
+  widgetAlwaysOnTop: false,
+  widgetPosition: null,
+  autoCheckUpdates: true,
+  weeklyPctPerFiveHour: 16
 };

@@ -19,6 +19,7 @@
     "package:dir": "npm run icons && npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.96.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
