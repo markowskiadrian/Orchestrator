@@ -9,6 +9,7 @@ import { QuotaRow } from "./components/QuotaRow";
 import { ResetForecastCard } from "./components/ResetForecastCard";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
+import { UsageAnalyticsCard } from "./components/UsageAnalyticsCard";
 import { formatPlan, isExhausted, remainingPct } from "./lib/format";
 import { getStrings } from "./lib/i18n";
 
@@ -202,6 +203,15 @@ export function App() {
               />
             )}
 
+            {view === "overview" &&
+              state.settings.usageAnalyticsEnabled &&
+              (state.settings.showCostEstimate || state.settings.showActivityHeatmap) && (
+                <UsageAnalyticsCard
+                  state={state}
+                  onRefresh={() => void window.orchestrator.refreshUsageAnalytics()}
+                />
+              )}
+
             {showCodex && (
               <section className="section">
                 <div className="section-bar">
@@ -209,7 +219,23 @@ export function App() {
                     <h2>Codex</h2>
                     <span className="section-bar__count tabular">{state.accounts.length}</span>
                   </div>
-                  {state.accounts.length > 1 && sortToggle}
+                  <div className="section-bar__actions">
+                    {state.accounts.length > 1 && sortToggle}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={state.refreshingAccountIds.length > 0 || state.accounts.length === 0}
+                      onClick={() => void window.orchestrator.refreshCodexAll()}
+                      title={t.row.refresh}
+                      aria-label={t.row.refresh}
+                    >
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        className={state.refreshingAccountIds.length > 0 ? "spin" : ""}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="roster">
@@ -326,7 +352,23 @@ export function App() {
                     <h2>Claude</h2>
                     <span className="section-bar__count tabular">{state.claudeAccounts.length}</span>
                   </div>
-                  {view === "claude" && state.claudeAccounts.length > 1 && sortToggle}
+                  <div className="section-bar__actions">
+                    {view === "claude" && state.claudeAccounts.length > 1 && sortToggle}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={state.refreshingClaudeIds.length > 0 || state.claudeAccounts.length === 0}
+                      onClick={() => void window.orchestrator.refreshClaudeAll()}
+                      title={t.row.refresh}
+                      aria-label={t.row.refresh}
+                    >
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        className={state.refreshingClaudeIds.length > 0 ? "spin" : ""}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="roster">

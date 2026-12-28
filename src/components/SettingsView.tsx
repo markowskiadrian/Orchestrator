@@ -134,6 +134,55 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
       </div>
 
       <div className="settings-group">
+        <h3>{t.settings.analyticsSection}</h3>
+        <div className="panel">
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.analyticsEnabled}</strong>
+              <span>{t.settings.analyticsEnabledSub}</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.usageAnalyticsEnabled ? " is-on" : ""}`}
+              aria-pressed={settings.usageAnalyticsEnabled}
+              aria-label={t.settings.analyticsEnabled}
+              onClick={() => onUpdateSettings({ usageAnalyticsEnabled: !settings.usageAnalyticsEnabled })}
+            />
+          </div>
+
+          {settings.usageAnalyticsEnabled && (
+            <>
+              <div className="settings-row">
+                <div className="settings-row__info">
+                  <strong>{t.settings.showCostEstimate}</strong>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle${settings.showCostEstimate ? " is-on" : ""}`}
+                  aria-pressed={settings.showCostEstimate}
+                  aria-label={t.settings.showCostEstimate}
+                  onClick={() => onUpdateSettings({ showCostEstimate: !settings.showCostEstimate })}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row__info">
+                  <strong>{t.settings.showActivityHeatmap}</strong>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle${settings.showActivityHeatmap ? " is-on" : ""}`}
+                  aria-pressed={settings.showActivityHeatmap}
+                  aria-label={t.settings.showActivityHeatmap}
+                  onClick={() => onUpdateSettings({ showActivityHeatmap: !settings.showActivityHeatmap })}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="settings-group">
         <h3>{t.settings.forecastSection}</h3>
         <div className="panel">
           <div className="settings-row">

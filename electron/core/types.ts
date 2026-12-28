@@ -158,6 +158,45 @@ export interface AntigravitySnapshot {
   fetchedAt: string;
 }
 
+export interface ModelUsageBreakdown {
+  model: string;
+  provider: "codex" | "claude";
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedUsd: number;
+  calls: number;
+}
+
+export interface DailyActivityPoint {
+  date: string;
+  totalTokens: number;
+  estimatedUsd: number;
+  calls: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface UsageAnalyticsSnapshot {
+  status: "idle" | "ok" | "disabled" | "error";
+  scannedAt: string | null;
+  errorMessage: string | null;
+  todayUsd: number;
+  last7dUsd: number;
+  last30dUsd: number;
+  last90dUsd: number;
+  todayTokens: number;
+  last7dTokens: number;
+  last30dTokens: number;
+  last90dTokens: number;
+  cacheHitRatePct: number;
+  activeDays90d: number;
+  currentStreakDays: number;
+  totalCalls30d: number;
+  models30d: ModelUsageBreakdown[];
+  heatmap84d: DailyActivityPoint[];
+}
+
 export interface AppSettings {
   profileName: string;
   language: AppLanguage;
@@ -181,6 +220,9 @@ export interface AppSettings {
   weeklyPctPerFiveHour: number;
   antigravityGeminiPctPerFiveHour: number;
   antigravityClaudePctPerFiveHour: number;
+  usageAnalyticsEnabled: boolean;
+  showCostEstimate: boolean;
+  showActivityHeatmap: boolean;
 }
 
 export interface DiagnosticsInfo {
@@ -211,6 +253,8 @@ export interface OrchestratorState {
   nextScheduledCheck: ScheduledCheckInfo | null;
   resetForecast: CodexResetForecastSnapshot;
   isRefreshingForecast: boolean;
+  usageAnalytics: UsageAnalyticsSnapshot;
+  isRefreshingAnalytics: boolean;
   burnReminder: BurnReminderSummary;
   widgetOpen: boolean;
   updateState: AppUpdateState;
@@ -250,6 +294,7 @@ export interface OrchestratorAPI {
   cancelOAuthLogin: () => Promise<void>;
   switchAccount: (accountId: string) => Promise<void>;
   refreshAccount: (accountId: string) => Promise<void>;
+  refreshCodexAll: () => Promise<void>;
   refreshAll: () => Promise<void>;
   warmupAccount: (accountId: string) => Promise<void>;
   renameAccount: (accountId: string, label: string) => Promise<void>;
@@ -262,12 +307,14 @@ export interface OrchestratorAPI {
   importClaudeFile: (label?: string) => Promise<boolean>;
   switchClaudeAccount: (accountId: string) => Promise<void>;
   refreshClaudeAccount: (accountId: string) => Promise<void>;
+  refreshClaudeAll: () => Promise<void>;
   renameClaudeAccount: (accountId: string, label: string) => Promise<void>;
   deleteClaudeAccount: (accountId: string) => Promise<void>;
   openClaudeLogin: () => Promise<void>;
   refreshAntigravity: () => Promise<void>;
   openAntigravityLogin: () => Promise<void>;
   refreshResetForecast: () => Promise<void>;
+  refreshUsageAnalytics: () => Promise<void>;
   toggleWidget: (visible?: boolean) => Promise<boolean>;
   setWidgetMode: (mode: WidgetMode) => Promise<void>;
   setWidgetBounds: (pos: { x: number; y: number }) => Promise<void>;
@@ -304,5 +351,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   weeklyPctPerFiveHour: 16,
   antigravityGeminiPctPerFiveHour: 25,
-  antigravityClaudePctPerFiveHour: 50
+  antigravityClaudePctPerFiveHour: 50,
+  usageAnalyticsEnabled: true,
+  showCostEstimate: true,
+  showActivityHeatmap: true
 };

@@ -51,8 +51,10 @@ import type {
   CodexResetForecastSnapshot,
   OrchestratorState,
   PlaceholderInput,
+  UsageAnalyticsSnapshot,
   WidgetMode
 } from "./core/types";
+import { createEmptyUsageAnalytics, scanLocalUsageAnalytics } from "./core/usage-analytics";
 import { checkGitHubLatestRelease, createInitialUpdateState, GITHUB_RELEASES_PAGE } from "./core/updater";
 import {
   addPlaceholderAccounts,
@@ -93,6 +95,8 @@ let resetForecast: CodexResetForecastSnapshot = createIdleForecastSnapshot();
 let isRefreshingForecast = false;
 let lastForecastAttemptMs = 0;
 let lastNotifiedBurnLevel: BurnAlertLevel = "none";
+let usageAnalytics: UsageAnalyticsSnapshot = createEmptyUsageAnalytics("idle");
+let isRefreshingAnalytics = false;
 
 const canAutoInstallUpdates = app.isPackaged && process.platform === "win32";
 let updateState: AppUpdateState = createInitialUpdateState(app.getVersion(), canAutoInstallUpdates);
@@ -221,6 +225,8 @@ function buildState(): OrchestratorState {
     nextScheduledCheck: nextScheduledResetCheck(getAllResetCandidates(), settings.refreshPolicy),
     resetForecast,
     isRefreshingForecast,
+    usageAnalytics,
+    isRefreshingAnalytics,
     burnReminder,
     widgetOpen: Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
     updateState,
@@ -607,6 +613,24 @@ async function refreshAntigravity(): Promise<void> {
   emitState();
 }
 
+async function refreshUsageAnalytics(): Promise<void> {
+  if (!settings.usageAnalyticsEnabled) {
+    usageAnalytics = createEmptyUsageAnalytics("disabled");
+    isRefreshingAnalytics = false;
+    emitState();
+    return;
+  }
+  if (isRefreshingAnalytics) return;
+  isRefreshingAnalytics = true;
+  emitState();
+
+  // Yield briefly so the spinner paints before reading local JSONL logs.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  usageAnalytics = scanLocalUsageAnalytics();
+  isRefreshingAnalytics = false;
+  emitState();
+}
+
 async function refreshAll(): Promise<void> {
   if (isRefreshing) return;
   isRefreshing = true;
@@ -620,7 +644,8 @@ async function refreshAll(): Promise<void> {
     refreshAccounts(accounts.map((a) => a.id)),
     refreshClaudeAccounts(claudeAccounts.map((a) => a.id)),
     refreshAntigravity(),
-    settings.resetForecastEnabled ? refreshResetForecast(true) : Promise.resolve()
+    settings.resetForecastEnabled ? refreshResetForecast(true) : Promise.resolve(),
+    settings.usageAnalyticsEnabled ? refreshUsageAnalytics() : Promise.resolve()
   ]);
 
   isRefreshing = false;
@@ -1107,6 +1132,12 @@ function registerIpc(): void {
     scheduleNextReset();
   });
 
+  ipcMain.handle("accounts:refresh-codex-all", async () => {
+    errorMessage = null;
+    await refreshAccounts(accounts.map((a) => a.id));
+    scheduleNextReset();
+  });
+
   ipcMain.handle("accounts:refresh-all", async () => {
     await refreshAll();
   });
@@ -1251,6 +1282,12 @@ function registerIpc(): void {
     scheduleNextReset();
   });
 
+  ipcMain.handle("claude:refresh-claude-all", async () => {
+    errorMessage = null;
+    await refreshClaudeAccounts(claudeAccounts.map((a) => a.id));
+    scheduleNextReset();
+  });
+
   ipcMain.handle("claude:rename", (_event, accountId: string, label: string) => {
     const trimmed = label.trim();
     if (!trimmed) return;
@@ -1288,6 +1325,10 @@ function registerIpc(): void {
   // Forecast, widget, navigation & updater handlers
   ipcMain.handle("forecast:refresh", async () => {
     await refreshResetForecast(true);
+  });
+
+  ipcMain.handle("analytics:refresh", async () => {
+    await refreshUsageAnalytics();
   });
 
   ipcMain.handle("widget:toggle", (_event, visible?: boolean) => {
@@ -1374,6 +1415,7 @@ function registerIpc(): void {
     const prevMin = settings.dailyWarmupMinute;
     const prevTheme = settings.theme;
     const prevForecast = settings.resetForecastEnabled;
+    const prevAnalytics = settings.usageAnalyticsEnabled;
     const prevWidgetMode = settings.widgetMode;
     const prevWidgetTop = settings.widgetAlwaysOnTop;
 
@@ -1392,6 +1434,9 @@ function registerIpc(): void {
     if (settings.resetForecastEnabled !== prevForecast) {
       scheduleForecastRefresh();
       if (settings.resetForecastEnabled) void refreshResetForecast(true);
+    }
+    if (settings.usageAnalyticsEnabled !== prevAnalytics) {
+      void refreshUsageAnalytics();
     }
     if (settings.widgetMode !== prevWidgetMode && widgetWindow && !widgetWindow.isDestroyed()) {
       const size = WIDGET_SIZES[settings.widgetMode];
@@ -1453,6 +1498,11 @@ if (!gotLock) {
     scheduleDailyWarmup();
     scheduleForecastRefresh();
     void refreshStartupNeeded();
+    if (settings.usageAnalyticsEnabled) {
+      setTimeout(() => void refreshUsageAnalytics(), 600);
+    } else {
+      usageAnalytics = createEmptyUsageAnalytics("disabled");
+    }
 
     if (settings.autoCheckUpdates) {
       setTimeout(() => void checkForUpdates(), 6000);

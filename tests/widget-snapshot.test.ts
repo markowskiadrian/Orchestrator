@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecast";
 import { DEFAULT_SETTINGS, type OrchestratorState } from "../electron/core/types";
 import { createInitialUpdateState } from "../electron/core/updater";
+import { createEmptyUsageAnalytics } from "../electron/core/usage-analytics";
 import { buildWidgetSnapshot, writeWidgetSnapshot } from "../electron/core/widget-snapshot";
 
 describe("widget-snapshot", () => {
@@ -72,6 +73,8 @@ describe("widget-snapshot", () => {
       nextScheduledCheck: null,
       resetForecast: createIdleForecastSnapshot(),
       isRefreshingForecast: false,
+      usageAnalytics: createEmptyUsageAnalytics("idle"),
+      isRefreshingAnalytics: false,
       burnReminder: {
         level: "none",
         likelihoodTier: "likely",

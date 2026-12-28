@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecast";
 import { DEFAULT_SETTINGS, type CodexAccount, type OrchestratorState } from "../electron/core/types";
 import { createInitialUpdateState } from "../electron/core/updater";
+import { createEmptyUsageAnalytics } from "../electron/core/usage-analytics";
 import { selectCompactWidgetTarget } from "../electron/core/widget-logic";
 
 const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -35,6 +36,8 @@ function makeState(accounts: CodexAccount[]): OrchestratorState {
     nextScheduledCheck: null,
     resetForecast: createIdleForecastSnapshot(),
     isRefreshingForecast: false,
+    usageAnalytics: createEmptyUsageAnalytics("idle"),
+    isRefreshingAnalytics: false,
     burnReminder: {
       level: "none",
       likelihoodTier: "unlikely",

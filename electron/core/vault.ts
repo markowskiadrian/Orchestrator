@@ -141,7 +141,10 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
     antigravityClaudePctPerFiveHour:
       typeof raw.antigravityClaudePctPerFiveHour === "number" && Number.isFinite(raw.antigravityClaudePctPerFiveHour)
         ? Math.max(5, Math.min(100, Math.round(raw.antigravityClaudePctPerFiveHour)))
-        : 50
+        : 50,
+    usageAnalyticsEnabled: typeof raw.usageAnalyticsEnabled === "boolean" ? raw.usageAnalyticsEnabled : true,
+    showCostEstimate: typeof raw.showCostEstimate === "boolean" ? raw.showCostEstimate : true,
+    showActivityHeatmap: typeof raw.showActivityHeatmap === "boolean" ? raw.showActivityHeatmap : true
   };
 }
 
