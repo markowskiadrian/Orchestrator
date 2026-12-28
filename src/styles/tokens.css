@@ -1,0 +1,120 @@
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/Figtree-Variable.woff2") format("woff2-variations"),
+       url("/fonts/Figtree-Variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/JetBrains-Variable.woff2") format("woff2-variations"),
+       url("/fonts/JetBrains-Variable.woff2") format("woff2");
+}
+
+:root {
+  --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --sidebar-width: 224px;
+  --toolbar-height: 48px;
+  --radius-control: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --duration-fast: 160ms;
+
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.16' d='M0 0h160v160H0z'/%3E%3C/svg%3E");
+}
+
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #111214;
+  --bg-sidebar: #161719;
+  --bg-sidebar-hover: #1e2024;
+  --bg-sidebar-active: #22252a;
+  --bg-toolbar: rgba(17, 18, 20, 0.86);
+  --bg-surface: #191b1e;
+  --bg-raised: #222529;
+  --bg-well: #131417;
+  --bg-track: #2a2e34;
+
+  --ink-strong: #e7e9eb;
+  --ink-body: #c4c9cf;
+  --ink-soft: #8e959d;
+  --ink-faint: #676f78;
+
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+
+  --accent: #52c1a0;
+  --accent-soft: #172a25;
+  --accent-line: rgba(82, 193, 160, 0.34);
+  --on-accent: #0d1613;
+
+  --weekly: #9faef5;
+  --antigravity: #b1a5eb;
+  --antigravity-soft: rgba(177, 165, 235, 0.13);
+
+  --warning: #e8a16c;
+  --warning-soft: rgba(232, 161, 108, 0.13);
+  --danger: #e06c5a;
+  --danger-soft: rgba(224, 108, 90, 0.13);
+
+  --btn-primary-bg: #52c1a0;
+  --btn-primary-ink: #0d1613;
+  --shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --digit-color: #e7e9eb;
+  --digit-opacity: 0.055;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #fafafa;
+  --bg-sidebar: #f0f0ef;
+  --bg-sidebar-hover: #e5e5e3;
+  --bg-sidebar-active: #e1e1df;
+  --bg-toolbar: rgba(250, 250, 250, 0.88);
+  --bg-surface: #ffffff;
+  --bg-raised: #f4f4f3;
+  --bg-well: #efefed;
+  --bg-track: #e1e1df;
+
+  --ink-strong: #202020;
+  --ink-body: #3e3e3d;
+  --ink-soft: #6b6b6b;
+  --ink-faint: #848482;
+
+  --line: #e7e7e7;
+  --line-strong: #d0d0ce;
+
+  --accent: #246f55;
+  --accent-soft: #e6f2ed;
+  --accent-line: rgba(36, 111, 85, 0.28);
+  --on-accent: #ffffff;
+
+  --weekly: #585ac2;
+  --antigravity: #168b80;
+  --antigravity-soft: rgba(22, 139, 128, 0.1);
+
+  --warning: #b86711;
+  --warning-soft: rgba(184, 103, 17, 0.1);
+  --danger: #a6322b;
+  --danger-soft: rgba(166, 50, 43, 0.08);
+
+  --btn-primary-bg: linear-gradient(180deg, #383838, #202020);
+  --btn-primary-ink: #ffffff;
+  --shadow-panel: 0 2px 3px rgba(0, 0, 0, 0.02), 0 10px 26px rgba(0, 0, 0, 0.035);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --digit-color: #202020;
+  --digit-opacity: 0.05;
+}
