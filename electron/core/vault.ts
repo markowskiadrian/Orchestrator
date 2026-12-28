@@ -111,7 +111,7 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
         ? Math.max(10, Math.min(90, Math.round(raw.resetBurnThresholdPct)))
         : 35,
     widgetVisible: typeof raw.widgetVisible === "boolean" ? raw.widgetVisible : false,
-    widgetMode: raw.widgetMode === "advanced" ? "advanced" : "compact",
+    widgetMode: raw.widgetMode === "minimal" || raw.widgetMode === "advanced" ? raw.widgetMode : "compact",
     widgetProviderFilter:
       raw.widgetProviderFilter === "codex" ||
       raw.widgetProviderFilter === "claude" ||

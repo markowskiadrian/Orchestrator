@@ -14,6 +14,10 @@
 1. **Quota & Reset Console** for OpenAI Codex, Claude Code, and Google Antigravity CLI, with 1-click OAuth account switching, reset-driven refresh, 5-hour burn pacing, and desktop widgets.
 2. **LAN Agent Hub** for hackathons and small teams: an encrypted local Wi-Fi room where your agents (**Codex**, **Antigravity**, **Claude Code**, **Cursor**, **ChatGPT**, or any CLI script) post short background status updates so teammates' agents know what is changing across branches without any cloud server.
 
+<p align="center">
+  <img src="docs/dashboard-preview.svg" alt="Orchestrator overview interface with multi-account quotas, local activity heatmap, reset forecast, and floating minimal pill" width="100%" />
+</p>
+
 ---
 
 ## Agent Hub (Local Wi-Fi Collaboration)
@@ -82,9 +86,13 @@ Codex stores one active session (`~/.codex/auth.json`). Orchestrator keeps your 
 - **Antigravity CLI monitor:** Parses live `agy usage --json` output across model groups with 5-hour and weekly quotas, reset countdowns, and raw CLI output.
 - **Weekly pacing & burn estimates:** Tracks how many full 5-hour windows remain before weekly reset, paired with an optional `codex-reset.com` reset forecast card.
 - **Local usage analytics (optional):** Aggregates local Codex and Claude JSONL logs across accounts with 7d/30d/90d estimated cost, cache hit rate, model share, and an adaptive activity heatmap.
-- **Desktop widgets:** Use the compact or full floating widget on macOS and Windows, or build the native macOS WidgetKit extension (`npm run build:macos-widget`).
+- **Floating always-on-top widgets (macOS & Windows):** Choose between the new **Minimal** pill (`5h` bar + `7d` % floating above all windows, hover to pin/expand/close), the **Compact** card, or the **All providers** view — toggleable from the app, Settings, or the menu bar/tray menu. On macOS you can also build the native WidgetKit extension (`npm run build:macos-widget`).
 - **Scheduled warm-ups:** Sends isolated ephemeral prompts (`codex exec --ephemeral`) without touching your active session, manually, after 5h reset, or at a daily time (30-minute per-account cooldown).
 - **Cross-platform polish:** Native menu bar/tray integration, Dark Graphite and Cool Light themes, English and Polish UI, email masking for screen sharing, and GitHub release auto-updates.
+
+<p align="center">
+  <img src="docs/widget-modes.svg" alt="Orchestrator desktop widget modes: Minimal always-on-top pill, Compact card, and All providers view" width="100%" />
+</p>
 
 ---
 

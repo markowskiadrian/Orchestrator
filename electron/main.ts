@@ -72,6 +72,7 @@ import { writeWidgetSnapshot } from "./core/widget-snapshot";
 const WARMUP_COOLDOWN_MS = 30 * 60_000;
 const WIDGET_RELOAD_THROTTLE_MS = 5_000;
 const WIDGET_SIZES: Record<WidgetMode, { width: number; height: number }> = {
+  minimal: { width: 228, height: 40 },
   compact: { width: 328, height: 176 },
   advanced: { width: 372, height: 488 }
 };
@@ -878,6 +879,15 @@ function clampWidgetPosition(pos: { x: number; y: number } | null, size: { width
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+function applyWidgetAlwaysOnTop(win: BrowserWindow, enabled: boolean): void {
+  if (process.platform === "darwin") {
+    win.setAlwaysOnTop(enabled, "floating");
+    win.setVisibleOnAllWorkspaces(enabled, { visibleOnFullScreen: false });
+  } else {
+    win.setAlwaysOnTop(enabled, "floating");
+  }
+}
+
 function createWidgetWindow(): BrowserWindow {
   const size = WIDGET_SIZES[settings.widgetMode];
   const pos = clampWidgetPosition(settings.widgetPosition, size);
@@ -905,8 +915,11 @@ function createWidgetWindow(): BrowserWindow {
     }
   });
 
-  if (process.platform === "darwin") {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  if (settings.widgetAlwaysOnTop || process.platform === "darwin") {
+    applyWidgetAlwaysOnTop(win, settings.widgetAlwaysOnTop);
+    if (process.platform === "darwin") {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+    }
   }
 
   win.once("ready-to-show", () => {
@@ -1010,6 +1023,29 @@ function updateTrayMenu(): void {
         ? (isPl() ? "Ukryj widget pulpitu" : "Hide desktop widget")
         : (isPl() ? "Pokaż widget pulpitu" : "Show desktop widget"),
       click: () => setWidgetVisible(!widgetOpen)
+    },
+    {
+      label: isPl() ? "Minimalny pasek (zawsze na wierzchu)" : "Minimal floating pill (always on top)",
+      type: "checkbox",
+      checked: widgetOpen && settings.widgetMode === "minimal" && settings.widgetAlwaysOnTop,
+      click: () => {
+        const isMinimalActive = widgetOpen && settings.widgetMode === "minimal" && settings.widgetAlwaysOnTop;
+        if (isMinimalActive) {
+          setWidgetVisible(false);
+        } else {
+          settings = { ...settings, widgetMode: "minimal", widgetAlwaysOnTop: true };
+          persistVault();
+          setWidgetVisible(true);
+          if (widgetWindow && !widgetWindow.isDestroyed()) {
+            const size = WIDGET_SIZES.minimal;
+            const [curX, curY] = widgetWindow.getPosition();
+            const clamped = clampWidgetPosition({ x: curX, y: curY }, size);
+            widgetWindow.setBounds({ x: clamped.x, y: clamped.y, width: size.width, height: size.height }, true);
+            applyWidgetAlwaysOnTop(widgetWindow, true);
+          }
+          emitState();
+        }
+      }
     },
     { type: "separator" },
     ...(accountItems.length > 0
@@ -1492,7 +1528,7 @@ function registerIpc(): void {
       widgetWindow.setBounds({ x: clamped.x, y: clamped.y, width: size.width, height: size.height }, true);
     }
     if (settings.widgetAlwaysOnTop !== prevWidgetTop && widgetWindow && !widgetWindow.isDestroyed()) {
-      widgetWindow.setAlwaysOnTop(settings.widgetAlwaysOnTop, "floating");
+      applyWidgetAlwaysOnTop(widgetWindow, settings.widgetAlwaysOnTop);
     }
     emitState();
   });

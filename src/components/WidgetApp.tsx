@@ -8,6 +8,9 @@ import {
   Flame,
   Maximize2,
   Minimize2,
+  Minus,
+  Pin,
+  PinOff,
   RefreshCw,
   Timer,
   X,
@@ -73,6 +76,12 @@ export function WidgetApp() {
     void window.orchestrator.setWidgetMode(mode === "compact" ? "advanced" : "compact");
   };
 
+  const toggleAlwaysOnTop = () => {
+    void window.orchestrator.updateSettings({ widgetAlwaysOnTop: !state.settings.widgetAlwaysOnTop });
+  };
+
+  const isPinned = state.settings.widgetAlwaysOnTop;
+
   const setFilter = (next: WidgetProviderFilter) => {
     void window.orchestrator.updateSettings({ widgetProviderFilter: next });
   };
@@ -89,6 +98,91 @@ export function WidgetApp() {
   const showAntigravity = filter === "all" || filter === "antigravity";
 
   const tier = state.burnReminder.likelihoodTier;
+
+  if (mode === "minimal") {
+    const p5 = compactTarget?.primaryRemainingPct ?? null;
+    const p7 = compactTarget?.weeklyRemainingPct ?? null;
+    const providerColor =
+      compactTarget?.provider === "claude"
+        ? "var(--claude)"
+        : compactTarget?.provider === "antigravity"
+          ? "var(--antigravity)"
+          : "var(--accent)";
+    const reset5 = compactTarget
+      ? formatCountdown(compactTarget.primaryResetAt, compactTarget.primaryResetAfterSeconds, nowMs, lang)
+      : null;
+    const reset7 = compactTarget
+      ? formatCountdown(compactTarget.weeklyResetAt, compactTarget.weeklyResetAfterSeconds, nowMs, lang)
+      : null;
+    const pillTooltip = compactTarget
+      ? `${compactTarget.providerName} · ${compactTarget.label}${reset5 ? ` · 5h ${reset5}` : ""}${reset7 ? ` · 7d ${reset7}` : ""}`
+      : t.widget.empty;
+
+    return (
+      <div className="widget-shell widget-shell--minimal" title={pillTooltip}>
+        <div className="widget-minimal">
+          <span
+            className="widget-minimal__dot"
+            style={{ background: compactTarget ? quotaBarColor(p5 ?? p7 ?? 100, providerColor) : "var(--ink-muted)" }}
+          />
+          {compactTarget ? (
+            <div className="widget-minimal__stats tabular">
+              <div className="widget-minimal__metric">
+                <span className="widget-minimal__bar">
+                  <span
+                    className="widget-minimal__bar-fill"
+                    style={{
+                      width: `${p5 !== null ? Math.max(0, Math.min(100, p5)) : 0}%`,
+                      background: quotaBarColor(p5 ?? 0, providerColor)
+                    }}
+                  />
+                </span>
+                <strong>{p5 !== null ? `${Math.round(p5)}%` : "-"}</strong>
+              </div>
+              <span className="widget-minimal__sep" aria-hidden="true" />
+              <span className="widget-minimal__week">
+                <span>7d</span>
+                <strong>{p7 !== null ? `${Math.round(p7)}%` : "-"}</strong>
+              </span>
+            </div>
+          ) : (
+            <span className="widget-minimal__empty">Orchestrator · -</span>
+          )}
+
+          <div className="widget-minimal__actions">
+            <button
+              type="button"
+              className={`widget-btn widget-btn--minimal${isPinned ? " is-pinned" : ""}`}
+              onClick={toggleAlwaysOnTop}
+              title={isPinned ? t.widget.unpin : t.widget.pin}
+              aria-label={isPinned ? t.widget.unpin : t.widget.pin}
+              aria-pressed={isPinned}
+            >
+              {isPinned ? <Pin size={10} /> : <PinOff size={10} />}
+            </button>
+            <button
+              type="button"
+              className="widget-btn widget-btn--minimal"
+              onClick={() => void window.orchestrator.setWidgetMode("compact")}
+              title={t.widget.compact}
+              aria-label={t.widget.compact}
+            >
+              <Maximize2 size={10} />
+            </button>
+            <button
+              type="button"
+              className="widget-btn widget-btn--minimal"
+              onClick={() => void window.orchestrator.toggleWidget(false)}
+              title="Close"
+              aria-label="Close"
+            >
+              <X size={10} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="widget-shell">
@@ -117,6 +211,25 @@ export function WidgetApp() {
         </div>
 
         <div className="widget-bar__actions">
+          <button
+            type="button"
+            className={`widget-btn${isPinned ? " is-pinned" : ""}`}
+            onClick={toggleAlwaysOnTop}
+            title={isPinned ? t.widget.unpin : t.widget.pin}
+            aria-label={isPinned ? t.widget.unpin : t.widget.pin}
+            aria-pressed={isPinned}
+          >
+            {isPinned ? <Pin size={11} /> : <PinOff size={11} />}
+          </button>
+          <button
+            type="button"
+            className="widget-btn"
+            onClick={() => void window.orchestrator.setWidgetMode("minimal")}
+            title={t.widget.minimal}
+            aria-label={t.widget.minimal}
+          >
+            <Minus size={12} />
+          </button>
           <button
             type="button"
             className="widget-btn"

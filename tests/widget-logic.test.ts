@@ -3,6 +3,7 @@ import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecas
 import { DEFAULT_SETTINGS, createEmptyHubState, type CodexAccount, type OrchestratorState } from "../electron/core/types";
 import { createInitialUpdateState } from "../electron/core/updater";
 import { createEmptyUsageAnalytics } from "../electron/core/usage-analytics";
+import { normalizeSettings } from "../electron/core/vault";
 import { selectCompactWidgetTarget } from "../electron/core/widget-logic";
 
 const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -140,5 +141,17 @@ describe("selectCompactWidgetTarget", () => {
 
     const clTarget = selectCompactWidgetTarget(state, nowMs, "claude");
     expect(clTarget).toBeNull();
+  });
+});
+
+describe("widgetMode normalization", () => {
+  it("preserves minimal, compact, and advanced widget modes", () => {
+    expect(normalizeSettings({ widgetMode: "minimal" }).widgetMode).toBe("minimal");
+    expect(normalizeSettings({ widgetMode: "compact" }).widgetMode).toBe("compact");
+    expect(normalizeSettings({ widgetMode: "advanced" }).widgetMode).toBe("advanced");
+  });
+
+  it("falls back to compact for unknown widgetMode values", () => {
+    expect(normalizeSettings({ widgetMode: "unknown" as never }).widgetMode).toBe("compact");
   });
 });

@@ -312,6 +312,13 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
             <div className="segmented">
               <button
                 type="button"
+                className={settings.widgetMode === "minimal" ? "is-selected" : ""}
+                onClick={() => void window.orchestrator.setWidgetMode("minimal")}
+              >
+                {t.widget.minimal}
+              </button>
+              <button
+                type="button"
                 className={settings.widgetMode === "compact" ? "is-selected" : ""}
                 onClick={() => void window.orchestrator.setWidgetMode("compact")}
               >

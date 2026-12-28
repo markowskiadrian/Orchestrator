@@ -18,7 +18,7 @@ export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "hub"
 export type ForecastConfidence = "low" | "medium" | "high" | "unknown";
 export type ForecastLikelihoodTier = "unlikely" | "possible" | "likely" | "veryLikely";
 export type BurnAlertLevel = "none" | "watch" | "burnSoon" | "burnNow";
-export type WidgetMode = "compact" | "advanced";
+export type WidgetMode = "minimal" | "compact" | "advanced";
 export type WidgetProviderFilter = "all" | "codex" | "claude" | "antigravity";
 export type UpdateStatus = "idle" | "checking" | "available" | "downloading" | "downloaded" | "upToDate" | "error";
 
