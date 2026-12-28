@@ -141,7 +141,13 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
     antigravityClaudePctPerFiveHour:
       typeof raw.antigravityClaudePctPerFiveHour === "number" && Number.isFinite(raw.antigravityClaudePctPerFiveHour)
         ? Math.max(5, Math.min(100, Math.round(raw.antigravityClaudePctPerFiveHour)))
-        : 50
+        : 50,
+    hubDisplayName: typeof raw.hubDisplayName === "string" ? raw.hubDisplayName.slice(0, 64) : "",
+    hubPort:
+      typeof raw.hubPort === "number" && Number.isFinite(raw.hubPort) && raw.hubPort >= 1024 && raw.hubPort <= 65535
+        ? Math.round(raw.hubPort)
+        : 47821,
+    hubNotifications: typeof raw.hubNotifications === "boolean" ? raw.hubNotifications : true
   };
 }
 

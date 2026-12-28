@@ -2,7 +2,7 @@
   "name": "orchestrator",
   "productName": "Orchestrator",
   "version": "0.2.0",
-  "description": "Lightweight desktop app for tracking multiple OpenAI Codex accounts, reset-driven limits, direct browser OAuth switching, warm-ups, and Antigravity CLI quotas.",
+  "description": "Local-first macOS & Windows console for Codex, Claude, and Antigravity quotas plus an encrypted LAN Agent Hub (MCP) for cross-machine agent chat.",
   "author": "Adrian Markowski",
   "license": "SEE LICENSE IN LICENSE",
   "main": "dist-electron/main.cjs",
@@ -17,7 +17,8 @@
     "package:mac": "npm run icons && npm run build && electron-builder --mac --publish never",
     "package:win": "npm run icons && npm run build && electron-builder --win --x64 --publish never",
     "package:dir": "npm run icons && npm run build && electron-builder --dir --publish never",
-    "build:macos-widget": "bash scripts/build-macos-widget.sh"
+    "build:macos-widget": "bash scripts/build-macos-widget.sh",
+    "hub:relay": "npm run build:electron && node dist-electron/hub-relay.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

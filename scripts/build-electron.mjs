@@ -23,5 +23,23 @@ await Promise.all([
     outfile: "dist-electron/preload.cjs",
     external: ["electron"],
     sourcemap: false
+  }),
+  build({
+    entryPoints: ["electron/hub-mcp-entry.ts"],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+    outfile: "dist-electron/hub-mcp.cjs",
+    sourcemap: false
+  }),
+  build({
+    entryPoints: ["electron/hub-relay-entry.ts"],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+    outfile: "dist-electron/hub-relay.cjs",
+    sourcemap: false
   })
 ]);

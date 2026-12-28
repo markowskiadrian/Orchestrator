@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
-import { ArrowUpCircle, Eye, EyeOff, Moon, PanelLeft, PictureInPicture2, Plus, RefreshCw, Sun, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpCircle, Eye, EyeOff, Moon, PanelLeft, PictureInPicture2, Plug, Plus, RefreshCw, Sun, X } from "lucide-react";
 import { accountDisplayName } from "../electron/core/account-display";
 import { getAntigravityPctPerFiveHour } from "../electron/core/burn-calc";
 import type { AccountSortMode, ActiveView, OrchestratorState } from "../electron/core/types";
 import { AddAccountsModal } from "./components/AddAccountsModal";
+import { AgentHubView } from "./components/AgentHubView";
+import { HubIntegrationsModal } from "./components/HubIntegrationsModal";
 import { ProfileHeader } from "./components/ProfileHeader";
 import { QuotaRow } from "./components/QuotaRow";
 import { ResetForecastCard } from "./components/ResetForecastCard";
@@ -17,6 +19,9 @@ export function App() {
   const [view, setView] = useState<ActiveView>("overview");
   const [collapsed, setCollapsed] = useState(true);
   const [addModalProvider, setAddModalProvider] = useState<"codex" | "claude" | null>(null);
+  const [hubIntegrationsOpen, setHubIntegrationsOpen] = useState(false);
+  const [hubUnreadCount, setHubUnreadCount] = useState(0);
+  const lastSeenHubMsgIdRef = useRef<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -52,12 +57,38 @@ export function App() {
       else if (e.key === "2") { e.preventDefault(); setView("codex"); }
       else if (e.key === "3") { e.preventDefault(); setView("claude"); }
       else if (e.key === "4") { e.preventDefault(); setView("antigravity"); }
+      else if (e.key === "5") { e.preventDefault(); setView("hub"); }
       else if (e.key === ",") { e.preventDefault(); setView("settings"); }
       else if (e.key.toLowerCase() === "r") { e.preventDefault(); void window.orchestrator.refreshAll(); }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!state) return;
+    const msgs = state.hub.messages;
+    const latestId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+    if (view === "hub") {
+      lastSeenHubMsgIdRef.current = latestId;
+      if (hubUnreadCount !== 0) setHubUnreadCount(0);
+      return;
+    }
+    if (!latestId) {
+      lastSeenHubMsgIdRef.current = null;
+      return;
+    }
+    if (lastSeenHubMsgIdRef.current === null) {
+      lastSeenHubMsgIdRef.current = latestId;
+      return;
+    }
+    const prevIdx = msgs.findIndex((m) => m.id === lastSeenHubMsgIdRef.current);
+    const newCount = prevIdx === -1 ? msgs.length : msgs.length - prevIdx - 1;
+    if (newCount > 0) {
+      setHubUnreadCount((c) => c + newCount);
+      lastSeenHubMsgIdRef.current = latestId;
+    }
+  }, [state?.hub.messages, view, hubUnreadCount]);
 
   if (!state) return null;
 
@@ -87,7 +118,13 @@ export function App() {
 
   return (
     <div className="shell">
-      <Sidebar currentView={view} collapsed={collapsed} state={state} onSelect={setView} />
+      <Sidebar
+        currentView={view}
+        collapsed={collapsed}
+        state={state}
+        hubUnreadCount={hubUnreadCount}
+        onSelect={setView}
+      />
 
       <div className="main">
         <header className="toolbar">
@@ -164,19 +201,30 @@ export function App() {
               <RefreshCw size={15} strokeWidth={1.75} className={state.isRefreshing ? "spin" : ""} />
             </button>
 
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => setAddModalProvider(view === "claude" ? "claude" : "codex")}
-            >
-              <Plus size={14} strokeWidth={2} />
-              {t.toolbar.add}
-            </button>
+            {view === "hub" ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => setHubIntegrationsOpen(true)}
+              >
+                <Plug size={13} strokeWidth={2} aria-hidden="true" />
+                {t.hub.configureAgents}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => setAddModalProvider(view === "claude" ? "claude" : "codex")}
+              >
+                <Plus size={14} strokeWidth={2} />
+                {t.toolbar.add}
+              </button>
+            )}
           </div>
         </header>
 
-        <main className="content">
-          <div className="content__inner">
+        <main className={`content${view === "hub" && state.hub.mode !== "off" ? " content--hub" : ""}`}>
+          <div className={`content__inner${view === "hub" && state.hub.mode !== "off" ? " content__inner--hub" : ""}`}>
             {state.errorMessage && (
               <div className="banner">
                 <span>{state.errorMessage}</span>
@@ -495,6 +543,13 @@ export function App() {
               </section>
             )}
 
+            {view === "hub" && (
+              <AgentHubView
+                state={state}
+                onOpenIntegrations={() => setHubIntegrationsOpen(true)}
+              />
+            )}
+
             {view === "settings" && (
               <SettingsView
                 state={state}
@@ -524,6 +579,14 @@ export function App() {
           onImportClaudeFile={(label) => window.orchestrator.importClaudeFile(label)}
           onOpenClaudeLogin={() => void window.orchestrator.openClaudeLogin()}
           onClose={() => setAddModalProvider(null)}
+        />
+      )}
+
+      {hubIntegrationsOpen && (
+        <HubIntegrationsModal
+          lang={lang}
+          hub={state.hub}
+          onClose={() => setHubIntegrationsOpen(false)}
         />
       )}
 

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecast";
-import { DEFAULT_SETTINGS, type OrchestratorState } from "../electron/core/types";
+import { DEFAULT_SETTINGS, createEmptyHubState, type OrchestratorState } from "../electron/core/types";
 import { createInitialUpdateState } from "../electron/core/updater";
 import { buildWidgetSnapshot, writeWidgetSnapshot } from "../electron/core/widget-snapshot";
 
@@ -91,6 +91,7 @@ describe("widget-snapshot", () => {
       warmingAccountIds: [],
       loggingInSlotId: null,
       isLoggingInNew: false,
+      hub: createEmptyHubState("test-peer", "User", ""),
       statusMessage: null,
       errorMessage: null
     };

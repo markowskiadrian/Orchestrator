@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ActiveView, AppSettings, OrchestratorAPI, OrchestratorState, PlaceholderInput, WidgetMode } from "./core/types";
+import type {
+  ActiveView,
+  AppSettings,
+  HubAgentSource,
+  HubAgentTarget,
+  HubMessageKind,
+  OrchestratorAPI,
+  OrchestratorState,
+  PlaceholderInput,
+  WidgetMode
+} from "./core/types";
 
 const api: OrchestratorAPI = {
   getState: () => ipcRenderer.invoke("state:get"),
@@ -52,6 +62,26 @@ const api: OrchestratorAPI = {
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("settings:update", patch),
+  hubStartHost: (opts: { roomName: string; port?: number }) => ipcRenderer.invoke("hub:start-host", opts),
+  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string }) => ipcRenderer.invoke("hub:join-room", opts),
+  hubDisconnect: () => ipcRenderer.invoke("hub:disconnect"),
+  hubSendMessage: (input: {
+    text: string;
+    kind?: HubMessageKind;
+    agent?: HubAgentSource;
+    agentLabel?: string;
+    branch?: string;
+    repo?: string;
+    files?: string[];
+    channel?: string;
+  }) => ipcRenderer.invoke("hub:send-message", input),
+  hubClearMessages: () => ipcRenderer.invoke("hub:clear-messages"),
+  hubSelectIp: (ip: string) => ipcRenderer.invoke("hub:select-ip", ip),
+  hubRegenerateKey: () => ipcRenderer.invoke("hub:regenerate-key"),
+  hubInstallIntegration: (target: HubAgentTarget) => ipcRenderer.invoke("hub:install-integration", target),
+  hubUninstallIntegration: (target: HubAgentTarget) => ipcRenderer.invoke("hub:uninstall-integration", target),
+  hubRefreshIntegrations: () => ipcRenderer.invoke("hub:refresh-integrations"),
+  copyText: (text: string, toastMessage?: string) => ipcRenderer.invoke("clipboard:write", text, toastMessage),
   clearError: () => ipcRenderer.invoke("error:clear")
 };
 
