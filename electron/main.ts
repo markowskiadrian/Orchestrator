@@ -24,6 +24,7 @@ import {
   MIN_FORECAST_POLL_MS
 } from "./core/codex-reset-forecast";
 import { fetchCodexUsage } from "./core/codex-usage";
+import { orderWithJitterShuffle, runSequentiallyWithJitter } from "./core/jitter";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
 import {
   accountsNeedingStartupRefresh,
@@ -513,15 +514,19 @@ function installUpdate(): void {
 
 async function refreshAccounts(ids: string[]): Promise<void> {
   const idSet = new Set(ids);
-  const targets = accounts.filter((a) => idSet.has(a.id) && Boolean(a.rawAuthJson));
+  const targets = orderWithJitterShuffle(
+    accounts.filter((a) => idSet.has(a.id) && Boolean(a.rawAuthJson)),
+    (a) => a.id === activeAccountId
+  );
   if (targets.length === 0) return;
 
   for (const t of targets) refreshingAccountIds.add(t.id);
   emitState();
 
   let changed = false;
-  await Promise.all(
-    targets.map(async (target) => {
+  await runSequentiallyWithJitter(
+    targets,
+    async (target) => {
       try {
         const result = await fetchCodexUsage(target);
         const idx = accounts.findIndex((a) => a.id === target.id);
@@ -543,25 +548,32 @@ async function refreshAccounts(ids: string[]): Promise<void> {
         }
       } finally {
         refreshingAccountIds.delete(target.id);
+        emitState();
       }
-    })
+    },
+    { shouldStop: () => isQuitting }
   );
 
+  for (const t of targets) refreshingAccountIds.delete(t.id);
   if (changed) persistVault();
   emitState();
 }
 
 async function refreshClaudeAccounts(ids: string[]): Promise<void> {
   const idSet = new Set(ids);
-  const targets = claudeAccounts.filter((a) => idSet.has(a.id) && Boolean(a.rawCredentialsJson));
+  const targets = orderWithJitterShuffle(
+    claudeAccounts.filter((a) => idSet.has(a.id) && Boolean(a.rawCredentialsJson)),
+    (a) => a.id === activeClaudeAccountId
+  );
   if (targets.length === 0) return;
 
   for (const t of targets) refreshingClaudeIds.add(t.id);
   emitState();
 
   let changed = false;
-  await Promise.all(
-    targets.map(async (target) => {
+  await runSequentiallyWithJitter(
+    targets,
+    async (target) => {
       try {
         const usage = await fetchClaudeUsage(target);
         const idx = claudeAccounts.findIndex((a) => a.id === target.id);
@@ -575,10 +587,13 @@ async function refreshClaudeAccounts(ids: string[]): Promise<void> {
         }
       } finally {
         refreshingClaudeIds.delete(target.id);
+        emitState();
       }
-    })
+    },
+    { shouldStop: () => isQuitting }
   );
 
+  for (const t of targets) refreshingClaudeIds.delete(t.id);
   if (changed) persistVault();
   emitState();
 }
