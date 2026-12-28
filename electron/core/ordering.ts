@@ -7,6 +7,7 @@ const ACTIVE_STALE_MS = 5 * 60_000;
 export interface SortableQuotaItem {
   id: string;
   label: string;
+  email?: string;
   cachedUsage: CodexUsageSnapshot | null;
 }
 
@@ -64,7 +65,10 @@ export function orderAccounts<T extends SortableQuotaItem>(
 ): T[] {
   return [...accounts].sort((a, b) => {
     if (mode === "alphabetical") {
-      return a.label.localeCompare(b.label);
+      const aKey = (a.email || a.label).trim();
+      const bKey = (b.email || b.label).trim();
+      const byEmail = aKey.localeCompare(bKey, undefined, { sensitivity: "base" });
+      return byEmail !== 0 ? byEmail : a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
     }
 
     const ar = upcomingResetMs(a.cachedUsage, nowMs);

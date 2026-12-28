@@ -51,12 +51,16 @@ describe("orderAccounts & reset scheduler", () => {
     expect(ordered.map((a) => a.label)).toEqual(["Alpha", "Beta", "Gamma"]);
   });
 
-  it("sorts alphabetically strictly A-Z", () => {
-    const z = makeAccount({ label: "Zeta" });
-    const a = makeAccount({ label: "Alpha" });
-    const m = makeAccount({ label: "Mu" });
+  it("sorts alphabetically strictly A-Z by email", () => {
+    const zEmail = makeAccount({ label: "Alpha Label", email: "zebra@example.test" });
+    const aEmail = makeAccount({ label: "Zebra Label", email: "alpha@example.test" });
+    const mEmail = makeAccount({ label: "Middle Label", email: "mid@example.test" });
 
-    expect(orderAccounts([z, m, a], "alphabetical", nowMs).map((x) => x.label)).toEqual(["Alpha", "Mu", "Zeta"]);
+    expect(orderAccounts([zEmail, mEmail, aEmail], "alphabetical", nowMs).map((x) => x.email)).toEqual([
+      "alpha@example.test",
+      "mid@example.test",
+      "zebra@example.test"
+    ]);
   });
 
   it("schedules single earliest reset check and skips manual policy", () => {

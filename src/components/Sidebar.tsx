@@ -1,4 +1,4 @@
-import { Activity, Layers, LayoutGrid, Lock, Settings, Sparkles } from "lucide-react";
+import { LayoutGrid, Lock, Settings } from "lucide-react";
 import type { ActiveView, OrchestratorState } from "../../electron/core/types";
 import { getStrings } from "../lib/i18n";
 
@@ -9,15 +9,24 @@ interface SidebarProps {
   onSelect: (view: ActiveView) => void;
 }
 
+type NavItem = {
+  id: ActiveView;
+  label: string;
+  kbd: string;
+  icon?: typeof LayoutGrid;
+  monogram?: string;
+  tone?: "codex" | "claude" | "antigravity";
+};
+
 export function Sidebar({ currentView, collapsed, state, onSelect }: SidebarProps) {
   const t = getStrings(state.settings.language);
   const isMac = state.diagnostics.platform === "darwin";
 
-  const navItems: Array<{ id: ActiveView; label: string; icon: typeof LayoutGrid; kbd: string }> = [
+  const navItems: NavItem[] = [
     { id: "overview", label: t.views.overview, icon: LayoutGrid, kbd: "1" },
-    { id: "codex", label: t.views.codex, icon: Layers, kbd: "2" },
-    { id: "claude", label: t.views.claude, icon: Sparkles, kbd: "3" },
-    { id: "antigravity", label: t.views.antigravity, icon: Activity, kbd: "4" },
+    { id: "codex", label: t.views.codex, monogram: "Cx", tone: "codex", kbd: "2" },
+    { id: "claude", label: t.views.claude, monogram: "Cl", tone: "claude", kbd: "3" },
+    { id: "antigravity", label: t.views.antigravity, monogram: "Ag", tone: "antigravity", kbd: "4" },
     { id: "settings", label: t.views.settings, icon: Settings, kbd: "," }
   ];
 
@@ -26,26 +35,37 @@ export function Sidebar({ currentView, collapsed, state, onSelect }: SidebarProp
       {isMac && <div className="sidebar__traffic" />}
 
       <div className="sidebar__brand" style={isMac ? undefined : { marginTop: 12 }}>
-        {collapsed ? (
-          <img src="./icon.png" alt="Orchestrator" className="sidebar__app-icon" />
-        ) : (
-          <span className="sidebar__wordmark">Orchestrator</span>
-        )}
+        <img
+          src="./icon.png"
+          alt="Orchestrator"
+          className={`sidebar__app-icon${collapsed ? "" : " sidebar__app-icon--sm"}`}
+        />
+        {!collapsed && <span className="sidebar__wordmark">Orchestrator</span>}
       </div>
 
       <nav className="sidebar__nav" aria-label="Navigation">
         {navItems.map((item) => {
+          const isActive = currentView === item.id;
           const IconComponent = item.icon;
           return (
             <button
               key={item.id}
               type="button"
-              className={`nav-item${currentView === item.id ? " nav-item--active" : ""}`}
+              className={`nav-item${isActive ? " nav-item--active" : ""}`}
               onClick={() => onSelect(item.id)}
               title={item.label}
               aria-label={item.label}
             >
-              <IconComponent size={16} strokeWidth={1.75} />
+              {item.monogram ? (
+                <span
+                  className={`provider-monogram provider-monogram--${item.tone}${isActive ? " is-active" : ""}`}
+                  aria-hidden="true"
+                >
+                  {item.monogram}
+                </span>
+              ) : IconComponent ? (
+                <IconComponent size={16} strokeWidth={1.75} />
+              ) : null}
               <span className="nav-item__label">{item.label}</span>
               <span className="nav-item__kbd tabular">{isMac ? `⌘${item.kbd}` : `^${item.kbd}`}</span>
             </button>

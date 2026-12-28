@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Download, Flame, KeyRound, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { AppLanguage } from "../../electron/core/types";
-import { formatCountdown, quotaBarColor } from "../lib/format";
+import { computeWeeklyPacing, formatCountdown, quotaBarColor } from "../lib/format";
 import { getStrings } from "../lib/i18n";
 
 export interface QuotaMeter {
@@ -11,6 +11,8 @@ export interface QuotaMeter {
   resetAfterSeconds?: number | null;
   resetLabel?: string | null;
   baseColor: string;
+  showPacing?: boolean;
+  windowSeconds?: number;
 }
 
 interface QuotaRowProps {
@@ -118,12 +120,42 @@ export function QuotaRow({
                 meter.resetLabel ??
                 null;
               const pct = meter.remainingPercent;
+              const pacing = meter.showPacing
+                ? computeWeeklyPacing(
+                    pct,
+                    meter.resetAt,
+                    meter.resetAfterSeconds ?? null,
+                    meter.windowSeconds ?? 604_800,
+                    nowMs
+                  )
+                : null;
+              const paceClass = pacing
+                ? pacing.deltaPct > 8
+                  ? "is-over"
+                  : pacing.deltaPct < -8
+                    ? "is-under"
+                    : "is-even"
+                : "";
+              const paceLabel = pacing
+                ? pacing.deltaPct > 0
+                  ? `+${pacing.deltaPct}%`
+                  : `${pacing.deltaPct}%`
+                : null;
+
               return (
                 <div className="meter" key={meter.label}>
                   <div className="meter__head">
                     <span className="meter__left">
                       <span>{meter.label}</span>
                       {reset && <span className="meter__reset tabular">{reset}</span>}
+                      {pacing && paceLabel && (
+                        <span
+                          className={`meter__pace-tag tabular ${paceClass}`}
+                          title={t.row.paceTooltip(pacing.usedPct, pacing.elapsedPct)}
+                        >
+                          {paceLabel}
+                        </span>
+                      )}
                     </span>
                     <span
                       className="meter__pct tabular"
@@ -143,6 +175,14 @@ export function QuotaRow({
                       />
                     ) : (
                       <div className="meter__empty" />
+                    )}
+                    {pacing && (
+                      <span
+                        className="meter__pace-tick"
+                        style={{ left: `${Math.max(1, Math.min(99, pacing.expectedRemainingPct))}%` }}
+                        title={t.row.paceTooltip(pacing.usedPct, pacing.elapsedPct)}
+                        aria-hidden="true"
+                      />
                     )}
                   </div>
                 </div>

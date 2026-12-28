@@ -127,7 +127,7 @@ function buildState(): OrchestratorState {
   const authPath = getCodexAuthPath();
 
   return {
-    profileName: getProfileName(),
+    profileName: settings.profileName.trim() || getProfileName(),
     accounts: orderedCodex,
     activeAccountId,
     claudeAccounts: orderedClaude,

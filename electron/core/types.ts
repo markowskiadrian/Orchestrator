@@ -83,6 +83,7 @@ export interface AntigravitySnapshot {
 }
 
 export interface AppSettings {
+  profileName: string;
   language: AppLanguage;
   theme: AppTheme;
   refreshPolicy: RefreshPolicy;
@@ -178,6 +179,7 @@ export interface OrchestratorAPI {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  profileName: "",
   language: "en",
   theme: "dark",
   refreshPolicy: "onReset",

@@ -40,7 +40,7 @@ export function AddAccountsModal({
 }: Props) {
   const t = getStrings(lang);
   const [provider, setProvider] = useState<"codex" | "claude">(initialProvider);
-  const [tab, setTab] = useState<"batch" | "single">("batch");
+  const [tab, setTab] = useState<"single" | "batch">("single");
   const [batchText, setBatchText] = useState("");
   const [labelDraft, setLabelDraft] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -94,11 +94,11 @@ export function AddAccountsModal({
           </div>
 
           <div className="segmented">
-            <button type="button" className={tab === "batch" ? "is-selected" : ""} onClick={() => setTab("batch")}>
-              {t.modal.batchTab}
-            </button>
             <button type="button" className={tab === "single" ? "is-selected" : ""} onClick={() => setTab("single")}>
               {t.modal.singleTab}
+            </button>
+            <button type="button" className={tab === "batch" ? "is-selected" : ""} onClick={() => setTab("batch")}>
+              {t.modal.batchTab}
             </button>
           </div>
         </div>

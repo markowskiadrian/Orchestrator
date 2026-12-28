@@ -79,6 +79,7 @@ select:focus-visible {
   flex: none;
   display: flex;
   align-items: center;
+  gap: 9px;
   padding: 0 8px;
   margin-bottom: 12px;
   -webkit-app-region: drag;
@@ -97,6 +98,46 @@ select:focus-visible {
   height: 28px;
   border-radius: 7px;
   display: block;
+  flex: none;
+}
+
+.sidebar__app-icon--sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.provider-monogram {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-well);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink-soft);
+}
+
+.provider-monogram--codex.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.provider-monogram--claude.is-active {
+  color: var(--claude);
+  background: var(--claude-soft);
+  border-color: transparent;
+}
+
+.provider-monogram--antigravity.is-active {
+  color: var(--antigravity);
+  background: var(--antigravity-soft);
+  border-color: transparent;
 }
 
 .sidebar--collapsed .sidebar__brand {
@@ -298,6 +339,9 @@ select:focus-visible {
 
 /* Profile Summary Header */
 .profile-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -307,6 +351,54 @@ select:focus-visible {
   border: 1px solid var(--line);
   background: var(--bg-surface);
   box-shadow: var(--shadow-panel);
+}
+
+.profile-digits {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: var(--ink-strong);
+  opacity: 0.05;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 32%, #000 100%);
+}
+
+.profile-digits__rows {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  height: 100%;
+}
+
+.profile-digits__row {
+  display: flex;
+  width: max-content;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4em;
+  white-space: nowrap;
+  animation: digit-drift var(--duration) linear infinite;
+  animation-play-state: paused;
+}
+
+.profile-digits__row:nth-child(even) {
+  animation-direction: reverse;
+}
+
+.profile-digits[data-running="true"] .profile-digits__row {
+  animation-play-state: running;
+}
+
+@keyframes digit-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-digits__row { animation: none; }
 }
 
 .profile-card__left {
@@ -330,11 +422,32 @@ select:focus-visible {
   color: var(--ink-strong);
 }
 
-.profile-card__info strong {
-  display: block;
+.profile-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink-strong);
+}
+
+.profile-name-btn strong {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.profile-name-btn__icon {
+  color: var(--ink-faint);
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.profile-name-btn:hover .profile-name-btn__icon,
+.profile-name-btn:focus-visible .profile-name-btn__icon {
+  opacity: 1;
 }
 
 .profile-card__meta {
@@ -597,7 +710,7 @@ select:focus-visible {
   height: 5px;
   border-radius: var(--radius-pill);
   background: var(--bg-track);
-  overflow: hidden;
+  overflow: visible;
   position: relative;
 }
 
@@ -605,6 +718,32 @@ select:focus-visible {
   height: 100%;
   border-radius: var(--radius-pill);
   transition: width 260ms var(--ease-out);
+}
+
+.meter__pace-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--ink-strong);
+  opacity: 0.65;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.meter__pace-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-faint);
+}
+
+.meter__pace-tag.is-over {
+  color: var(--warning);
+}
+
+.meter__pace-tag.is-under {
+  color: var(--accent);
 }
 
 .meter__empty {

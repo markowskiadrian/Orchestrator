@@ -25,7 +25,8 @@ const en = {
     avgUsed: "avg used",
     accounts: "accounts",
     nextReset: "next reset",
-    noData: "No usage data yet"
+    noData: "No usage data yet",
+    editName: "Rename profile"
   },
   sort: {
     soonestReset: "Soonest reset",
@@ -48,7 +49,8 @@ const en = {
     rename: "Rename",
     exportAuth: "Export auth.json",
     remove: "Remove",
-    noEmail: "No email"
+    noEmail: "No email",
+    paceTooltip: (used: number, elapsed: number) => `${used}% used · ${elapsed}% of week elapsed`
   },
   antigravity: {
     signedOut: "Signed out",
@@ -143,7 +145,8 @@ const pl: typeof en = {
     avgUsed: "śr. zużycie",
     accounts: "kont",
     nextReset: "najbliższy reset",
-    noData: "Brak odczytów"
+    noData: "Brak odczytów",
+    editName: "Zmień nazwę profilu"
   },
   sort: {
     soonestReset: "Najbliższy reset",
@@ -166,7 +169,8 @@ const pl: typeof en = {
     rename: "Zmień nazwę",
     exportAuth: "Eksportuj auth.json",
     remove: "Usuń",
-    noEmail: "Brak e-maila"
+    noEmail: "Brak e-maila",
+    paceTooltip: (used: number, elapsed: number) => `${used}% zużyto · ${elapsed}% tygodnia minęło`
   },
   antigravity: {
     signedOut: "Wylogowane",

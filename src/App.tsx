@@ -149,7 +149,13 @@ export function App() {
               </div>
             )}
 
-            {view === "overview" && <ProfileHeader state={state} nowMs={nowMs} />}
+            {view === "overview" && (
+              <ProfileHeader
+                state={state}
+                nowMs={nowMs}
+                onRenameProfile={(profileName) => void window.orchestrator.updateSettings({ profileName })}
+              />
+            )}
 
             {showCodex && (
               <section className="section">
@@ -223,7 +229,9 @@ export function App() {
                               remainingPercent: secondary ? remainingPct(secondary.usedPercent) : null,
                               resetAt: secondary?.resetAt ?? null,
                               resetAfterSeconds: secondary?.resetAfterSeconds ?? null,
-                              baseColor: "var(--weekly)"
+                              baseColor: "var(--weekly)",
+                              showPacing: true,
+                              windowSeconds: secondary?.limitWindowSeconds || 604_800
                             }
                           ]}
                           primaryAction={
@@ -326,7 +334,9 @@ export function App() {
                               label: t.row.window7d,
                               remainingPercent: secondary ? remainingPct(secondary.usedPercent) : null,
                               resetAt: secondary?.resetAt ?? null,
-                              baseColor: "var(--weekly)"
+                              baseColor: "var(--weekly)",
+                              showPacing: true,
+                              windowSeconds: secondary?.limitWindowSeconds || 604_800
                             }
                           ]}
                           primaryAction={
@@ -391,7 +401,9 @@ export function App() {
                               remainingPercent: weekly?.remainingPercent ?? null,
                               resetAt: weekly?.resetAt ?? null,
                               resetLabel: weekly?.resetLabel ?? null,
-                              baseColor: "var(--weekly)"
+                              baseColor: "var(--weekly)",
+                              showPacing: true,
+                              windowSeconds: 604_800
                             }
                           ]}
                         />

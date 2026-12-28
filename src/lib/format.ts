@@ -85,3 +85,47 @@ export function quotaBarColor(percent: number | null, base: string): string {
   if (percent <= 25) return "var(--warning)";
   return base;
 }
+
+export interface WeeklyPacing {
+  expectedRemainingPct: number;
+  deltaPct: number;
+  usedPct: number;
+  elapsedPct: number;
+}
+
+/**
+ * Compares consumed weekly quota against linear elapsed time in the 7-day window.
+ * Positive delta means burning faster than pace; negative means headroom ahead of pace.
+ */
+export function computeWeeklyPacing(
+  remainingPercent: number | null,
+  resetAt: string | null,
+  resetAfterSeconds: number | null,
+  limitWindowSeconds: number,
+  nowMs: number
+): WeeklyPacing | null {
+  if (remainingPercent === null) return null;
+
+  const windowMs = (limitWindowSeconds > 0 ? limitWindowSeconds : 604_800) * 1000;
+  let resetMs: number | null = null;
+  if (resetAt) {
+    const parsed = Date.parse(resetAt);
+    if (Number.isFinite(parsed)) resetMs = parsed;
+  } else if (resetAfterSeconds !== null && Number.isFinite(resetAfterSeconds)) {
+    resetMs = nowMs + resetAfterSeconds * 1000;
+  }
+  if (resetMs === null) return null;
+
+  const timeRemainingPct = Math.max(0, Math.min(100, ((resetMs - nowMs) / windowMs) * 100));
+  const elapsedPct = 100 - timeRemainingPct;
+  const usedPct = Math.max(0, Math.min(100, 100 - remainingPercent));
+
+  if (elapsedPct < 1 && usedPct === 0) return null;
+
+  return {
+    expectedRemainingPct: timeRemainingPct,
+    deltaPct: Math.round(usedPct - elapsedPct),
+    usedPct: Math.round(usedPct),
+    elapsedPct: Math.round(elapsedPct)
+  };
+}

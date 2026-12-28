@@ -91,6 +91,7 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
     refreshPolicy = raw.refreshInterval === "manual" ? "manual" : "onReset";
   }
   return {
+    profileName: typeof raw.profileName === "string" ? raw.profileName : "",
     language: raw.language === "pl" ? "pl" : "en",
     theme: raw.theme === "light" || raw.theme === "system" ? raw.theme : "dark",
     refreshPolicy: refreshPolicy === "manual" ? "manual" : "onReset",
