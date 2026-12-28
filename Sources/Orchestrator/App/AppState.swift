@@ -96,7 +96,6 @@ final class AppState {
         }
 
         recomputeActiveAccount()
-        applyDockVisibility()
         restartTimer()
 
         Task {
@@ -124,7 +123,7 @@ final class AppState {
 
     func applyDockVisibility() {
         let policy: NSApplication.ActivationPolicy = settings.showInDock ? .regular : .accessory
-        NSApp.setActivationPolicy(policy)
+        NSApplication.shared.setActivationPolicy(policy)
     }
 
     func refreshAll() async {

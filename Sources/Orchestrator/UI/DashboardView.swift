@@ -15,7 +15,7 @@ struct DashboardView: View {
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 24)
-                    .padding(.top, 20)
+                    .padding(.top, 16)
                     .padding(.bottom, 16)
 
                 ScrollView {

@@ -1,11 +1,48 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Ensure the dashboard window comes to front when launched from Finder or Spotlight.
+        DispatchQueue.main.async {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            if let window = NSApplication.shared.windows.first(where: { $0.canBecomeMain }) {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let window = sender.windows.first(where: { $0.canBecomeMain }) {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        sender.activate(ignoringOtherApps: true)
+        return true
+    }
+}
+
 @main
 struct OrchestratorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var state = AppState()
 
     var body: some Scene {
+        // Declaring Window before MenuBarExtra makes SwiftUI open the dashboard on launch.
+        Window("Orchestrator", id: "main") {
+            DashboardView(state: state)
+                .preferredColorScheme(resolvedScheme)
+                .frame(minWidth: 640, minHeight: 460)
+                .onAppear {
+                    state.applyDockVisibility()
+                }
+        }
+        .defaultSize(width: 780, height: 600)
+        .windowStyle(.titleBar)
+        .windowResizability(.contentMinSize)
+
         MenuBarExtra {
             MenuBarView(state: state)
                 .preferredColorScheme(resolvedScheme)
@@ -13,15 +50,6 @@ struct OrchestratorApp: App {
             MenuBarLabel(percentText: state.menuBarPercentText)
         }
         .menuBarExtraStyle(.window)
-
-        Window("Orchestrator", id: "main") {
-            DashboardView(state: state)
-                .preferredColorScheme(resolvedScheme)
-                .frame(minWidth: 640, minHeight: 460)
-        }
-        .defaultSize(width: 780, height: 600)
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentMinSize)
     }
 
     private var resolvedScheme: ColorScheme? {
