@@ -1,28 +1,26 @@
 import { useEffect, useState } from "react";
-import type { ActiveView, OrchestratorState } from "../electron/core/types";
+import { Eye, EyeOff, Moon, PanelLeft, Plus, RefreshCw, Sun, X } from "lucide-react";
+import type { AccountSortMode, ActiveView, OrchestratorState } from "../electron/core/types";
 import { AddAccountsModal } from "./components/AddAccountsModal";
-import { AccountRow } from "./components/AccountRow";
-import { AntigravityPanel } from "./components/AntigravityPanel";
-import { DigitField } from "./components/DigitField";
-import { Icon } from "./components/Icons";
+import { ProfileHeader } from "./components/ProfileHeader";
+import { QuotaRow } from "./components/QuotaRow";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
-import { isExhausted, remainingPct } from "./lib/format";
+import { formatEmail, formatPlan, isExhausted, remainingPct } from "./lib/format";
+import { getStrings } from "./lib/i18n";
 
 export function App() {
   const [state, setState] = useState<OrchestratorState | null>(null);
   const [view, setView] = useState<ActiveView>("overview");
-  const [collapsed, setCollapsed] = useState(false);
-  const [showAdd, setShowAdd] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
+  const [addModalProvider, setAddModalProvider] = useState<"codex" | "claude" | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     void window.orchestrator.getState().then(setState);
-    const unsub = window.orchestrator.onStateChange(setState);
-    return unsub;
+    return window.orchestrator.onStateChange(setState);
   }, []);
 
-  // Local tick keeps reset countdowns fresh without triggering network requests.
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(id);
@@ -30,21 +28,22 @@ export function App() {
 
   useEffect(() => {
     if (!state) return;
+    document.documentElement.dataset.platform = state.diagnostics.platform;
     const pref = state.settings.theme;
     const resolved =
       pref === "system"
         ? window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
         : pref;
     document.documentElement.dataset.theme = resolved;
-  }, [state?.settings.theme]);
+  }, [state?.settings.theme, state?.diagnostics.platform]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === "1") { e.preventDefault(); setView("overview"); }
       else if (e.key === "2") { e.preventDefault(); setView("codex"); }
-      else if (e.key === "3") { e.preventDefault(); setView("antigravity"); }
+      else if (e.key === "3") { e.preventDefault(); setView("claude"); }
+      else if (e.key === "4") { e.preventDefault(); setView("antigravity"); }
       else if (e.key === ",") { e.preventDefault(); setView("settings"); }
       else if (e.key.toLowerCase() === "r") { e.preventDefault(); void window.orchestrator.refreshAll(); }
     };
@@ -54,19 +53,29 @@ export function App() {
 
   if (!state) return null;
 
-  const readyCount = state.accounts.filter((a) => a.rawAuthJson && !isExhausted(a)).length;
-  const unlinkedCount = state.accounts.filter((a) => !a.rawAuthJson).length;
-  const activeAccount = state.accounts.find((a) => a.id === state.activeAccountId) ?? null;
-  const active5h = activeAccount?.cachedUsage?.primaryWindow
-    ? `${Math.round(remainingPct(activeAccount.cachedUsage.primaryWindow.usedPercent))}%`
-    : "—";
+  const lang = state.settings.language;
+  const t = getStrings(lang);
 
-  const viewTitle: Record<ActiveView, string> = {
-    overview: "Przegląd",
-    codex: "Pula kont Codex",
-    antigravity: "Antigravity",
-    settings: "Ustawienia"
-  };
+  const sortToggle = (
+    <div className="segmented">
+      {(["soonestReset", "alphabetical"] as AccountSortMode[]).map((mode) => (
+        <button
+          key={mode}
+          type="button"
+          className={state.settings.sortMode === mode ? "is-selected" : ""}
+          onClick={() => void window.orchestrator.updateSettings({ sortMode: mode })}
+        >
+          {t.sort[mode]}
+        </button>
+      ))}
+    </div>
+  );
+
+  const isDark = document.documentElement.dataset.theme !== "light";
+
+  const showCodex = view === "overview" || view === "codex";
+  const showClaude = view === "claude" || (view === "overview" && state.claudeAccounts.length > 0);
+  const showAntigravity = view === "overview" || view === "antigravity";
 
   return (
     <div className="shell">
@@ -78,39 +87,33 @@ export function App() {
             type="button"
             className="icon-btn"
             onClick={() => setCollapsed((v) => !v)}
-            aria-label={collapsed ? "Rozwiń panel boczny" : "Zwiń panel boczny"}
+            title={collapsed ? t.nav.expand : t.nav.collapse}
+            aria-label={collapsed ? t.nav.expand : t.nav.collapse}
           >
-            <Icon name="sidebar" size={16} />
+            <PanelLeft size={16} strokeWidth={1.75} />
           </button>
 
-          <div className="toolbar__title">
-            <span style={{ color: "var(--ink-soft)", fontWeight: 500 }}>Orchestrator</span>
-            <Icon name="chevron" size={12} />
-            <span>{viewTitle[view]}</span>
-          </div>
+          <span className="toolbar__title">{t.views[view]}</span>
 
           <div className="toolbar__actions">
             <button
               type="button"
               className="icon-btn"
               onClick={() => void window.orchestrator.updateSettings({ maskEmails: !state.settings.maskEmails })}
-              title={state.settings.maskEmails ? "Pokaż adresy e-mail" : "Ukryj adresy e-mail"}
-              aria-label="Maskowanie e-maili"
+              title={state.settings.maskEmails ? t.toolbar.showEmails : t.toolbar.maskEmails}
+              aria-label={state.settings.maskEmails ? t.toolbar.showEmails : t.toolbar.maskEmails}
             >
-              <Icon name={state.settings.maskEmails ? "eyeOff" : "eye"} size={15} />
+              {state.settings.maskEmails ? <EyeOff size={15} strokeWidth={1.75} /> : <Eye size={15} strokeWidth={1.75} />}
             </button>
 
             <button
               type="button"
               className="icon-btn"
-              onClick={() => {
-                const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-                void window.orchestrator.updateSettings({ theme: current === "dark" ? "light" : "dark" });
-              }}
-              title="Przełącz motyw"
-              aria-label="Przełącz motyw"
+              onClick={() => void window.orchestrator.updateSettings({ theme: isDark ? "light" : "dark" })}
+              title={t.toolbar.theme}
+              aria-label={t.toolbar.theme}
             >
-              <Icon name={document.documentElement.dataset.theme === "dark" ? "sun" : "moon"} size={15} />
+              {isDark ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
             </button>
 
             <button
@@ -118,15 +121,19 @@ export function App() {
               className="icon-btn"
               disabled={state.isRefreshing}
               onClick={() => void window.orchestrator.refreshAll()}
-              title="Odśwież limity teraz"
-              aria-label="Odśwież wszystko"
+              title={t.toolbar.refreshAll}
+              aria-label={t.toolbar.refreshAll}
             >
-              <Icon name="refresh" size={15} className={state.isRefreshing ? "spin" : ""} />
+              <RefreshCw size={15} strokeWidth={1.75} className={state.isRefreshing ? "spin" : ""} />
             </button>
 
-            <button type="button" className="btn btn--primary" onClick={() => setShowAdd(true)}>
-              <Icon name="plus" size={14} />
-              Dodaj konta
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => setAddModalProvider(view === "claude" ? "claude" : "codex")}
+            >
+              <Plus size={14} strokeWidth={2} />
+              {t.toolbar.add}
             </button>
           </div>
         </header>
@@ -137,121 +144,293 @@ export function App() {
               <div className="banner">
                 <span>{state.errorMessage}</span>
                 <button type="button" className="icon-btn" onClick={() => void window.orchestrator.clearError()}>
-                  <Icon name="close" size={13} />
+                  <X size={14} />
                 </button>
               </div>
             )}
 
-            {view === "overview" && (
-              <section className="hero-strip">
-                <DigitField />
-                <div>
-                  <p className="hero-strip__eyebrow">
-                    {state.settings.refreshPolicy === "onReset" ? "Odczyt przy resecie okna" : "Odczyt ręczny"}
-                  </p>
-                  <h1>
-                    {activeAccount ? activeAccount.label : "Wszystkie limity w jednym miejscu"}
-                  </h1>
-                  <p className="hero-strip__sub">
-                    {activeAccount
-                      ? `Aktywna sesja Codex · pozostało ${active5h} w oknie 5 godz.`
-                      : "Dodaj swoją pulę kont, aby zestawiać limity i przełączać się jednym kliknięciem na OAuth."}
-                  </p>
-                </div>
+            {view === "overview" && <ProfileHeader state={state} nowMs={nowMs} />}
 
-                <div className="hero-metrics">
-                  <div className="metric-chip">
-                    <span>Aktywne 5h</span>
-                    <strong style={{ color: "var(--accent)" }}>{active5h}</strong>
-                  </div>
-                  <div className="metric-chip">
-                    <span>Gotowe</span>
-                    <strong>{readyCount}</strong>
-                  </div>
-                  <div className="metric-chip">
-                    <span>Do OAuth</span>
-                    <strong style={{ color: unlinkedCount > 0 ? "var(--warning)" : "var(--ink-strong)" }}>
-                      {unlinkedCount}
-                    </strong>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {(view === "overview" || view === "codex") && (
-              <section style={{ display: "grid", gap: 10 }}>
+            {showCodex && (
+              <section className="section">
                 <div className="section-bar">
-                  <h2>Konta Codex ({state.accounts.length})</h2>
-                  <div className="section-bar__right">
-                    <div className="segmented">
-                      <button
-                        type="button"
-                        className={state.settings.sortMode === "recommended" ? "is-selected" : ""}
-                        onClick={() => void window.orchestrator.updateSettings({ sortMode: "recommended" })}
-                      >
-                        Zalecane
-                      </button>
-                      <button
-                        type="button"
-                        className={state.settings.sortMode === "soonestReset" ? "is-selected" : ""}
-                        onClick={() => void window.orchestrator.updateSettings({ sortMode: "soonestReset" })}
-                      >
-                        Najbliższy reset
-                      </button>
-                    </div>
+                  <div className="section-bar__title">
+                    <h2>Codex</h2>
+                    <span className="section-bar__count tabular">{state.accounts.length}</span>
                   </div>
+                  {state.accounts.length > 1 && sortToggle}
                 </div>
 
                 <div className="roster">
                   {state.accounts.length === 0 ? (
-                    <div style={{ padding: 26, display: "grid", gap: 10 }}>
-                      <strong style={{ fontSize: 15 }}>Brak zapisanych kont Codex</strong>
-                      <span style={{ fontSize: 13, color: "var(--ink-soft)" }}>
-                        Dodaj od razu całą pulę (np. 5 kont) — zobaczysz wszystkie wiersze naraz i każde podepniesz jednym kliknięciem przez OAuth w przeglądarce.
-                      </span>
+                    <div className="empty-state">
                       <div>
-                        <button type="button" className="btn btn--primary" onClick={() => setShowAdd(true)}>
-                          Dodaj pulę kont
-                        </button>
+                        <strong>{t.empty.codexTitle}</strong>
+                        <span>{t.empty.codexBody}</span>
                       </div>
+                      <button type="button" className="btn btn--primary" onClick={() => setAddModalProvider("codex")}>
+                        {t.empty.addAccounts}
+                      </button>
                     </div>
                   ) : (
-                    state.accounts.map((account) => (
-                      <AccountRow
-                        key={account.id}
-                        account={account}
-                        isActive={account.id === state.activeAccountId}
-                        isRecommendedNext={account.id === state.recommendedNextId}
-                        isRefreshing={state.refreshingAccountIds.includes(account.id)}
-                        isWarming={state.warmingAccountIds.includes(account.id)}
-                        isLoggingIn={state.loggingInSlotId === account.id}
-                        maskEmails={state.settings.maskEmails}
-                        nowMs={nowMs}
-                        onSwitch={() => void window.orchestrator.switchAccount(account.id)}
-                        onOAuthLink={(switchImmediately) =>
-                          void window.orchestrator.startOAuthLogin({ slotId: account.id, switchImmediately })
-                        }
-                        onCancelOAuth={() => void window.orchestrator.cancelOAuthLogin()}
-                        onRefresh={() => void window.orchestrator.refreshAccount(account.id)}
-                        onWarmup={() => void window.orchestrator.warmupAccount(account.id)}
-                        onRename={(label) => void window.orchestrator.renameAccount(account.id, label)}
-                        onExport={() => void window.orchestrator.exportAuth(account.id)}
-                        onDelete={() => void window.orchestrator.deleteAccount(account.id)}
-                      />
-                    ))
+                    state.accounts.map((account) => {
+                      const linked = Boolean(account.rawAuthJson);
+                      const isActive = account.id === state.activeAccountId;
+                      const exhausted = isExhausted(account.cachedUsage);
+                      const isLoggingIn = state.loggingInSlotId === account.id;
+                      const primary = account.cachedUsage?.primaryWindow ?? null;
+                      const secondary = account.cachedUsage?.secondaryWindow ?? null;
+
+                      const badge = isActive
+                        ? { text: t.row.active, variant: "accent" as const }
+                        : !linked
+                          ? { text: t.row.oauth, variant: "warning" as const }
+                          : exhausted
+                            ? { text: t.row.limit, variant: "danger" as const }
+                            : null;
+
+                      return (
+                        <QuotaRow
+                          key={account.id}
+                          lang={lang}
+                          dotClass={
+                            isActive
+                              ? "dot dot--codex"
+                              : !linked
+                                ? "dot dot--pending"
+                                : exhausted
+                                  ? "dot dot--exhausted"
+                                  : "dot dot--codex"
+                          }
+                          title={account.label}
+                          subtitle={formatEmail(account.email, state.settings.maskEmails, t.row.noEmail)}
+                          plan={formatPlan(account.planType) || null}
+                          badge={badge}
+                          isActive={isActive}
+                          isLinked={linked}
+                          unlinkedNote={t.row.unlinkedNote}
+                          nowMs={nowMs}
+                          meters={[
+                            {
+                              label: t.row.window5h,
+                              remainingPercent: primary ? remainingPct(primary.usedPercent) : null,
+                              resetAt: primary?.resetAt ?? null,
+                              resetAfterSeconds: primary?.resetAfterSeconds ?? null,
+                              baseColor: "var(--accent)"
+                            },
+                            {
+                              label: t.row.window7d,
+                              remainingPercent: secondary ? remainingPct(secondary.usedPercent) : null,
+                              resetAt: secondary?.resetAt ?? null,
+                              resetAfterSeconds: secondary?.resetAfterSeconds ?? null,
+                              baseColor: "var(--weekly)"
+                            }
+                          ]}
+                          primaryAction={
+                            isLoggingIn
+                              ? { label: t.row.cancel, onClick: () => void window.orchestrator.cancelOAuthLogin() }
+                              : !linked
+                                ? {
+                                    label: t.row.signIn,
+                                    primary: true,
+                                    onClick: () =>
+                                      void window.orchestrator.startOAuthLogin({ slotId: account.id, switchImmediately: true })
+                                  }
+                                : !isActive
+                                  ? {
+                                      label: t.row.switch,
+                                      primary: !exhausted,
+                                      onClick: () => void window.orchestrator.switchAccount(account.id)
+                                    }
+                                  : null
+                          }
+                          isRefreshing={state.refreshingAccountIds.includes(account.id)}
+                          isWarming={state.warmingAccountIds.includes(account.id)}
+                          onRefresh={linked ? () => void window.orchestrator.refreshAccount(account.id) : undefined}
+                          onWarmup={linked ? () => void window.orchestrator.warmupAccount(account.id) : undefined}
+                          onReauth={
+                            linked
+                              ? () =>
+                                  void window.orchestrator.startOAuthLogin({ slotId: account.id, switchImmediately: true })
+                              : undefined
+                          }
+                          onRename={(name) => void window.orchestrator.renameAccount(account.id, name)}
+                          onExport={linked ? () => void window.orchestrator.exportAuth(account.id) : undefined}
+                          onDelete={() => void window.orchestrator.deleteAccount(account.id)}
+                        />
+                      );
+                    })
                   )}
                 </div>
               </section>
             )}
 
-            {(view === "overview" || view === "antigravity") && (
-              <AntigravityPanel
-                snapshot={state.antigravity}
-                isRefreshing={state.isRefreshingAntigravity}
-                nowMs={nowMs}
-                onRefresh={() => void window.orchestrator.refreshAntigravity()}
-                onOpenLogin={() => void window.orchestrator.openAntigravityLogin()}
-              />
+            {showClaude && (
+              <section className="section">
+                <div className="section-bar">
+                  <div className="section-bar__title">
+                    <h2>Claude</h2>
+                    <span className="section-bar__count tabular">{state.claudeAccounts.length}</span>
+                  </div>
+                  {view === "claude" && state.claudeAccounts.length > 1 && sortToggle}
+                </div>
+
+                <div className="roster">
+                  {state.claudeAccounts.length === 0 ? (
+                    <div className="empty-state">
+                      <div>
+                        <strong>{t.empty.claudeTitle}</strong>
+                        <span>{t.empty.claudeBody}</span>
+                      </div>
+                      <button type="button" className="btn btn--primary" onClick={() => setAddModalProvider("claude")}>
+                        {t.empty.addAccounts}
+                      </button>
+                    </div>
+                  ) : (
+                    state.claudeAccounts.map((account) => {
+                      const linked = Boolean(account.rawCredentialsJson);
+                      const isActive = account.id === state.activeClaudeAccountId;
+                      const exhausted = isExhausted(account.cachedUsage);
+                      const primary = account.cachedUsage?.primaryWindow ?? null;
+                      const secondary = account.cachedUsage?.secondaryWindow ?? null;
+
+                      const badge = isActive
+                        ? { text: t.row.active, variant: "claude" as const }
+                        : !linked
+                          ? { text: t.row.oauth, variant: "warning" as const }
+                          : exhausted
+                            ? { text: t.row.limit, variant: "danger" as const }
+                            : null;
+
+                      return (
+                        <QuotaRow
+                          key={account.id}
+                          lang={lang}
+                          dotClass={!linked ? "dot dot--pending" : exhausted ? "dot dot--exhausted" : "dot dot--claude"}
+                          title={account.label}
+                          subtitle={formatEmail(account.email, state.settings.maskEmails, t.row.noEmail)}
+                          plan={formatPlan(account.planType) || null}
+                          badge={badge}
+                          isActive={isActive}
+                          isLinked={linked}
+                          unlinkedNote={t.row.unlinkedNote}
+                          nowMs={nowMs}
+                          meters={[
+                            {
+                              label: t.row.window5h,
+                              remainingPercent: primary ? remainingPct(primary.usedPercent) : null,
+                              resetAt: primary?.resetAt ?? null,
+                              baseColor: "var(--claude)"
+                            },
+                            {
+                              label: t.row.window7d,
+                              remainingPercent: secondary ? remainingPct(secondary.usedPercent) : null,
+                              resetAt: secondary?.resetAt ?? null,
+                              baseColor: "var(--weekly)"
+                            }
+                          ]}
+                          primaryAction={
+                            !linked
+                              ? { label: t.row.signIn, primary: true, onClick: () => void window.orchestrator.openClaudeLogin() }
+                              : !isActive
+                                ? { label: t.row.switch, onClick: () => void window.orchestrator.switchClaudeAccount(account.id) }
+                                : null
+                          }
+                          isRefreshing={state.refreshingClaudeIds.includes(account.id)}
+                          onRefresh={linked ? () => void window.orchestrator.refreshClaudeAccount(account.id) : undefined}
+                          onRename={(name) => void window.orchestrator.renameClaudeAccount(account.id, name)}
+                          onDelete={() => void window.orchestrator.deleteClaudeAccount(account.id)}
+                        />
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            )}
+
+            {showAntigravity && (
+              <section className="section">
+                <div className="section-bar">
+                  <div className="section-bar__title">
+                    <h2>Antigravity</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={state.isRefreshingAntigravity}
+                    onClick={() => void window.orchestrator.refreshAntigravity()}
+                    title={t.row.refresh}
+                    aria-label={t.row.refresh}
+                  >
+                    <RefreshCw size={14} strokeWidth={1.75} className={state.isRefreshingAntigravity ? "spin" : ""} />
+                  </button>
+                </div>
+
+                <div className="roster">
+                  {state.antigravity.status === "connected" && state.antigravity.groups.length > 0 ? (
+                    state.antigravity.groups.map((group) => {
+                      const fiveHour = group.buckets.find((b) => b.window === "5h") ?? null;
+                      const weekly = group.buckets.find((b) => b.window === "weekly") ?? null;
+                      return (
+                        <QuotaRow
+                          key={group.name}
+                          lang={lang}
+                          dotClass="dot dot--antigravity"
+                          title={group.name}
+                          nowMs={nowMs}
+                          meters={[
+                            {
+                              label: t.row.window5h,
+                              remainingPercent: fiveHour?.remainingPercent ?? null,
+                              resetAt: fiveHour?.resetAt ?? null,
+                              resetLabel: fiveHour?.resetLabel ?? null,
+                              baseColor: "var(--antigravity)"
+                            },
+                            {
+                              label: t.row.window7d,
+                              remainingPercent: weekly?.remainingPercent ?? null,
+                              resetAt: weekly?.resetAt ?? null,
+                              resetLabel: weekly?.resetLabel ?? null,
+                              baseColor: "var(--weekly)"
+                            }
+                          ]}
+                        />
+                      );
+                    })
+                  ) : (
+                    <QuotaRow
+                      lang={lang}
+                      dotClass={state.antigravity.status === "signedOut" ? "dot dot--pending" : "dot dot--exhausted"}
+                      title="Antigravity"
+                      badge={{
+                        text:
+                          state.antigravity.status === "signedOut"
+                            ? t.antigravity.signedOut
+                            : state.antigravity.status === "cliMissing"
+                              ? t.antigravity.cliMissing
+                              : t.antigravity.error,
+                        variant: state.antigravity.status === "signedOut" ? "warning" : "danger"
+                      }}
+                      isLinked={false}
+                      unlinkedNote={state.antigravity.errorMessage ?? t.antigravity.signedOut}
+                      meters={[]}
+                      nowMs={nowMs}
+                      primaryAction={
+                        state.antigravity.status === "signedOut"
+                          ? { label: t.row.signIn, onClick: () => void window.orchestrator.openAntigravityLogin() }
+                          : null
+                      }
+                    />
+                  )}
+                </div>
+
+                {view === "antigravity" && state.antigravity.rawOutput && (
+                  <details className="raw-output">
+                    <summary>{t.antigravity.rawOutput}</summary>
+                    <pre>{state.antigravity.rawOutput}</pre>
+                  </details>
+                )}
+              </section>
             )}
 
             {view === "settings" && (
@@ -266,18 +445,23 @@ export function App() {
         </main>
       </div>
 
-      {showAdd && (
+      {addModalProvider && (
         <AddAccountsModal
-          accountCount={state.accounts.length}
-          isLoggingIn={state.isLoggingInNew}
+          lang={lang}
+          initialProvider={addModalProvider}
           codexAvailable={Boolean(state.diagnostics.codexPath)}
           authFileExists={state.diagnostics.authFileExists}
-          onAddBatch={(entries) => window.orchestrator.addPlaceholders(entries)}
-          onStartOAuth={(label) => window.orchestrator.startOAuthLogin({ label, switchImmediately: false })}
-          onCancelOAuth={() => void window.orchestrator.cancelOAuthLogin()}
-          onImportCurrent={(label) => window.orchestrator.importCurrentAuth(label)}
-          onImportFile={(label) => window.orchestrator.importAuthFile(label)}
-          onClose={() => setShowAdd(false)}
+          isLoggingIn={state.isLoggingInNew}
+          onAddCodexBatch={(entries) => window.orchestrator.addPlaceholders(entries)}
+          onStartCodexOAuth={(label) => window.orchestrator.startOAuthLogin({ label, switchImmediately: false })}
+          onCancelCodexOAuth={() => void window.orchestrator.cancelOAuthLogin()}
+          onImportCodexCurrent={(label) => window.orchestrator.importCurrentAuth(label)}
+          onImportCodexFile={(label) => window.orchestrator.importAuthFile(label)}
+          onAddClaudeBatch={(entries) => window.orchestrator.addClaudePlaceholders(entries)}
+          onImportClaudeCurrent={(label) => window.orchestrator.importCurrentClaude(label)}
+          onImportClaudeFile={(label) => window.orchestrator.importClaudeFile(label)}
+          onOpenClaudeLogin={() => void window.orchestrator.openClaudeLogin()}
+          onClose={() => setAddModalProvider(null)}
         />
       )}
 

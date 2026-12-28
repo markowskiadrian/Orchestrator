@@ -20,18 +20,20 @@
   --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --sidebar-width: 224px;
+  --sidebar-width: 204px;
+  --sidebar-collapsed-width: 60px;
   --toolbar-height: 48px;
   --radius-control: 8px;
   --radius-sm: 12px;
   --radius-md: 16px;
-  --radius-lg: 20px;
   --radius-pill: 999px;
 
   --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
-  --duration-fast: 160ms;
+  --duration-fast: 150ms;
+}
 
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.16' d='M0 0h160v160H0z'/%3E%3C/svg%3E");
+html[data-platform="darwin"] {
+  --sidebar-collapsed-width: 84px;
 }
 
 :root,
@@ -39,28 +41,30 @@ html[data-theme="dark"] {
   color-scheme: dark;
   --bg-canvas: #111214;
   --bg-sidebar: #161719;
-  --bg-sidebar-hover: #1e2024;
-  --bg-sidebar-active: #22252a;
-  --bg-toolbar: rgba(17, 18, 20, 0.86);
+  --bg-sidebar-hover: #1f2226;
+  --bg-toolbar: rgba(17, 18, 20, 0.88);
   --bg-surface: #191b1e;
   --bg-raised: #222529;
   --bg-well: #131417;
-  --bg-track: #2a2e34;
+  --bg-track: #2b2f36;
+  --bg-active-row: rgba(82, 193, 160, 0.08);
 
   --ink-strong: #e7e9eb;
   --ink-body: #c4c9cf;
   --ink-soft: #8e959d;
-  --ink-faint: #676f78;
+  --ink-faint: #666e77;
 
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.14);
 
   --accent: #52c1a0;
   --accent-soft: #172a25;
-  --accent-line: rgba(82, 193, 160, 0.34);
+  --accent-line: rgba(82, 193, 160, 0.32);
   --on-accent: #0d1613;
 
   --weekly: #9faef5;
+  --claude: #e29f78;
+  --claude-soft: rgba(226, 159, 120, 0.13);
   --antigravity: #b1a5eb;
   --antigravity-soft: rgba(177, 165, 235, 0.13);
 
@@ -71,38 +75,38 @@ html[data-theme="dark"] {
 
   --btn-primary-bg: #52c1a0;
   --btn-primary-ink: #0d1613;
-  --shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --digit-color: #e7e9eb;
-  --digit-opacity: 0.055;
+  --shadow-panel: 0 4px 16px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 html[data-theme="light"] {
   color-scheme: light;
   --bg-canvas: #fafafa;
-  --bg-sidebar: #f0f0ef;
-  --bg-sidebar-hover: #e5e5e3;
-  --bg-sidebar-active: #e1e1df;
-  --bg-toolbar: rgba(250, 250, 250, 0.88);
+  --bg-sidebar: #f1f1ef;
+  --bg-sidebar-hover: #e6e6e4;
+  --bg-toolbar: rgba(250, 250, 250, 0.9);
   --bg-surface: #ffffff;
-  --bg-raised: #f4f4f3;
-  --bg-well: #efefed;
-  --bg-track: #e1e1df;
+  --bg-raised: #f4f4f2;
+  --bg-well: #efefef;
+  --bg-track: #e2e2df;
+  --bg-active-row: rgba(36, 111, 85, 0.06);
 
-  --ink-strong: #202020;
+  --ink-strong: #1e1e1e;
   --ink-body: #3e3e3d;
-  --ink-soft: #6b6b6b;
-  --ink-faint: #848482;
+  --ink-soft: #6a6a68;
+  --ink-faint: #8a8a88;
 
-  --line: #e7e7e7;
-  --line-strong: #d0d0ce;
+  --line: #e7e7e5;
+  --line-strong: #d2d2cf;
 
   --accent: #246f55;
   --accent-soft: #e6f2ed;
-  --accent-line: rgba(36, 111, 85, 0.28);
+  --accent-line: rgba(36, 111, 85, 0.26);
   --on-accent: #ffffff;
 
   --weekly: #585ac2;
+  --claude: #b66235;
+  --claude-soft: rgba(182, 98, 53, 0.1);
   --antigravity: #168b80;
   --antigravity-soft: rgba(22, 139, 128, 0.1);
 
@@ -111,10 +115,8 @@ html[data-theme="light"] {
   --danger: #a6322b;
   --danger-soft: rgba(166, 50, 43, 0.08);
 
-  --btn-primary-bg: linear-gradient(180deg, #383838, #202020);
+  --btn-primary-bg: #202020;
   --btn-primary-ink: #ffffff;
-  --shadow-panel: 0 2px 3px rgba(0, 0, 0, 0.02), 0 10px 26px rgba(0, 0, 0, 0.035);
+  --shadow-panel: 0 2px 3px rgba(0, 0, 0, 0.02), 0 8px 22px rgba(0, 0, 0, 0.03);
   --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --digit-color: #202020;
-  --digit-opacity: 0.05;
 }

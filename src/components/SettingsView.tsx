@@ -1,5 +1,6 @@
 import type {
   AccountSortMode,
+  AppLanguage,
   AppSettings,
   AppTheme,
   OrchestratorState,
@@ -7,6 +8,7 @@ import type {
   WarmupScheduleMode
 } from "../../electron/core/types";
 import { formatCountdown, formatTimeShort } from "../lib/format";
+import { getStrings } from "../lib/i18n";
 
 interface Props {
   state: OrchestratorState;
@@ -17,12 +19,15 @@ interface Props {
 
 export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }: Props) {
   const { settings, diagnostics, nextScheduledCheck } = state;
+  const t = getStrings(settings.language);
+  const lang = settings.language;
+
   const nextLabel = (() => {
-    if (settings.refreshPolicy === "manual") return "Brak — tylko ręcznie";
-    if (!nextScheduledCheck) return "Brak zaplanowanych resetów (odśwież ręcznie, aby pobrać czasy)";
-    const time = formatTimeShort(nextScheduledCheck.date);
-    const countdown = formatCountdown(nextScheduledCheck.date, null, nowMs);
-    return `${time} (za ${countdown}) · ${nextScheduledCheck.labels.join(", ")}`;
+    if (settings.refreshPolicy === "manual") return t.settings.noChecks;
+    if (!nextScheduledCheck) return t.settings.noChecks;
+    const time = formatTimeShort(nextScheduledCheck.date, lang);
+    const countdown = formatCountdown(nextScheduledCheck.date, null, nowMs, lang);
+    return `${time} (${countdown}) · ${nextScheduledCheck.labels.join(", ")}`;
   })();
 
   const timeValue = `${String(settings.dailyWarmupHour).padStart(2, "0")}:${String(settings.dailyWarmupMinute).padStart(2, "0")}`;
@@ -30,40 +35,29 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div className="settings-group">
-        <h3>Odświeżanie i kolejność</h3>
-        <div className="panel" style={{ gap: 4 }}>
+        <h3>{t.settings.general}</h3>
+        <div className="panel">
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Polityka odczytu limitów</strong>
-              <span>Następne sprawdzenie: {nextLabel}</span>
+              <strong>{t.settings.language}</strong>
             </div>
-            <select
-              value={settings.refreshPolicy}
-              onChange={(e) => onUpdateSettings({ refreshPolicy: e.target.value as RefreshPolicy })}
-            >
-              <option value="onReset">Przy resecie (zalecane)</option>
-              <option value="manual">Tylko ręcznie</option>
-            </select>
+            <div className="segmented">
+              {(["en", "pl"] as AppLanguage[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={settings.language === code ? "is-selected" : ""}
+                  onClick={() => onUpdateSettings({ language: code })}
+                >
+                  {code === "en" ? "English" : "Polski"}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Domyślne sortowanie puli</strong>
-              <span>Kolejność kont na liście i w zasobniku systemowym.</span>
-            </div>
-            <select
-              value={settings.sortMode}
-              onChange={(e) => onUpdateSettings({ sortMode: e.target.value as AccountSortMode })}
-            >
-              <option value="recommended">Zalecane</option>
-              <option value="soonestReset">Najbliższy reset</option>
-            </select>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row__info">
-              <strong>Motyw interfejsu</strong>
-              <span>Chłodny grafit lub jasne studio.</span>
+              <strong>{t.settings.theme}</strong>
             </div>
             <div className="segmented">
               {(["dark", "light", "system"] as AppTheme[]).map((mode) => (
@@ -73,7 +67,7 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
                   className={settings.theme === mode ? "is-selected" : ""}
                   onClick={() => onUpdateSettings({ theme: mode })}
                 >
-                  {mode === "dark" ? "Ciemny" : mode === "light" ? "Jasny" : "System"}
+                  {mode === "dark" ? t.settings.dark : mode === "light" ? t.settings.light : t.settings.system}
                 </button>
               ))}
             </div>
@@ -81,14 +75,54 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
 
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Maskowanie adresów e-mail</strong>
-              <span>Przydatne podczas udostępniania ekranu.</span>
+              <strong>{t.settings.refreshPolicy}</strong>
+              <span>{t.settings.nextCheck} {nextLabel}</span>
+            </div>
+            <select
+              value={settings.refreshPolicy}
+              onChange={(e) => onUpdateSettings({ refreshPolicy: e.target.value as RefreshPolicy })}
+            >
+              <option value="onReset">{t.settings.onReset}</option>
+              <option value="manual">{t.settings.manual}</option>
+            </select>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.sortMode}</strong>
+            </div>
+            <select
+              value={settings.sortMode}
+              onChange={(e) => onUpdateSettings({ sortMode: e.target.value as AccountSortMode })}
+            >
+              <option value="soonestReset">{t.sort.soonestReset}</option>
+              <option value="alphabetical">{t.sort.alphabetical}</option>
+            </select>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.restartChatGPT}</strong>
+              <span>{t.settings.restartChatGPTSub}</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle${settings.restartChatGPTOnSwitch ? " is-on" : ""}`}
+              aria-pressed={settings.restartChatGPTOnSwitch}
+              aria-label={t.settings.restartChatGPT}
+              onClick={() => onUpdateSettings({ restartChatGPTOnSwitch: !settings.restartChatGPTOnSwitch })}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.maskEmails}</strong>
             </div>
             <button
               type="button"
               className={`toggle${settings.maskEmails ? " is-on" : ""}`}
               aria-pressed={settings.maskEmails}
-              aria-label="Maskuj adresy e-mail"
+              aria-label={t.settings.maskEmails}
               onClick={() => onUpdateSettings({ maskEmails: !settings.maskEmails })}
             />
           </div>
@@ -96,29 +130,27 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
       </div>
 
       <div className="settings-group">
-        <h3>Harmonogram warm-upów</h3>
-        <div className="panel" style={{ gap: 4 }}>
+        <h3>{t.settings.warmup}</h3>
+        <div className="panel">
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Tryb automatyczny</strong>
-              <span>Minimalne wywołanie `codex exec --ephemeral` w izolowanym `CODEX_HOME`.</span>
+              <strong>{t.settings.warmupMode}</strong>
             </div>
             <select
               value={settings.warmupMode}
               onChange={(e) => onUpdateSettings({ warmupMode: e.target.value as WarmupScheduleMode })}
             >
-              <option value="off">Wyłączony</option>
-              <option value="afterFiveHourReset">Po resecie okna 5 godz.</option>
-              <option value="dailyTime">Codziennie o godzinie</option>
-              <option value="both">Po resecie i codziennie</option>
+              <option value="off">{t.settings.warmupOff}</option>
+              <option value="afterFiveHourReset">{t.settings.warmupAfterReset}</option>
+              <option value="dailyTime">{t.settings.warmupDaily}</option>
+              <option value="both">{t.settings.warmupBoth}</option>
             </select>
           </div>
 
           {(settings.warmupMode === "dailyTime" || settings.warmupMode === "both") && (
             <div className="settings-row">
               <div className="settings-row__info">
-                <strong>Godzina codziennego warm-upu</strong>
-                <span>Uruchamiany raz dziennie dla włączonych kont.</span>
+                <strong>{t.settings.warmupTime}</strong>
               </div>
               <input
                 type="time"
@@ -137,13 +169,12 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
             <div className="settings-row" key={account.id}>
               <div className="settings-row__info">
                 <strong>{account.label}</strong>
-                <span>{account.rawAuthJson ? "Aktywne w harmonogramie" : "Wymaga podpięcia OAuth"}</span>
               </div>
               <button
                 type="button"
                 className={`toggle${account.warmupEnabled ? " is-on" : ""}`}
                 aria-pressed={account.warmupEnabled}
-                aria-label={`Warm-up dla ${account.label}`}
+                aria-label={account.label}
                 onClick={() => onToggleWarmup(account.id, !account.warmupEnabled)}
               />
             </div>
@@ -152,41 +183,51 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
       </div>
 
       <div className="settings-group">
-        <h3>Diagnostyka lokalna</h3>
-        <div className="panel" style={{ gap: 4 }}>
+        <h3>{t.settings.diagnostics}</h3>
+        <div className="panel">
           <div className="settings-row">
             <div className="settings-row__info">
               <strong>Codex CLI</strong>
-              <span className="mono-path">{diagnostics.codexPath ?? "Nie znaleziono"}</span>
+              <span className="mono-path">{diagnostics.codexPath ?? t.settings.notFound}</span>
             </div>
             <span className={`pill${diagnostics.codexPath ? " pill--accent" : " pill--warning"}`}>
-              {diagnostics.codexPath ? "OK" : "Brak"}
+              {diagnostics.codexPath ? "OK" : t.settings.missing}
+            </span>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>Claude CLI</strong>
+              <span className="mono-path">{diagnostics.claudePath ?? t.settings.notFound}</span>
+            </div>
+            <span className={`pill${diagnostics.claudePath ? " pill--claude" : ""}`}>
+              {diagnostics.claudePath ? "OK" : t.settings.missing}
             </span>
           </div>
 
           <div className="settings-row">
             <div className="settings-row__info">
               <strong>Antigravity CLI</strong>
-              <span className="mono-path">{diagnostics.agyPath ?? "Nie znaleziono"}</span>
+              <span className="mono-path">{diagnostics.agyPath ?? t.settings.notFound}</span>
             </div>
             <span className={`pill${diagnostics.agyPath ? " pill--lilac" : " pill--warning"}`}>
-              {diagnostics.agyPath ? "OK" : "Brak"}
+              {diagnostics.agyPath ? "OK" : t.settings.missing}
             </span>
           </div>
 
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Aktywna sesja Codex</strong>
+              <strong>auth.json</strong>
               <span className="mono-path">{diagnostics.authFilePath}</span>
             </div>
             <span className={`pill${diagnostics.authFileExists ? " pill--accent" : ""}`}>
-              {diagnostics.authFileExists ? "Obecny" : "Brak"}
+              {diagnostics.authFileExists ? t.settings.present : t.settings.missing}
             </span>
           </div>
 
           <div className="settings-row">
             <div className="settings-row__info">
-              <strong>Lokalny sejf Orchestrator</strong>
+              <strong>vault.json</strong>
               <span className="mono-path">{diagnostics.vaultFilePath}</span>
             </div>
             <span className="pill">0600</span>
