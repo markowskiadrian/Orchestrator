@@ -73,8 +73,8 @@ export function Sidebar({ currentView, collapsed, state, onSelect }: SidebarProp
         })}
       </nav>
 
-      <div className="sidebar__footer" title={t.nav.local}>
-        <Lock size={13} strokeWidth={1.75} />
+      <div className="sidebar__footer" title={t.nav.localTooltip} aria-label={t.nav.localTooltip}>
+        <Lock size={13} strokeWidth={1.85} className="sidebar__lock-icon" />
         <span>{t.nav.local}</span>
       </div>
     </aside>

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowUpCircle, Eye, EyeOff, Moon, PanelLeft, PictureInPicture2, Plus, RefreshCw, Sun, X } from "lucide-react";
+import { accountDisplayName } from "../electron/core/account-display";
+import { getAntigravityPctPerFiveHour } from "../electron/core/burn-calc";
 import type { AccountSortMode, ActiveView, OrchestratorState } from "../electron/core/types";
 import { AddAccountsModal } from "./components/AddAccountsModal";
 import { ProfileHeader } from "./components/ProfileHeader";
@@ -7,7 +9,7 @@ import { QuotaRow } from "./components/QuotaRow";
 import { ResetForecastCard } from "./components/ResetForecastCard";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
-import { formatEmail, formatPlan, isExhausted, remainingPct } from "./lib/format";
+import { formatPlan, isExhausted, remainingPct } from "./lib/format";
 import { getStrings } from "./lib/i18n";
 
 export function App() {
@@ -231,11 +233,11 @@ export function App() {
                       const secondary = account.cachedUsage?.secondaryWindow ?? null;
 
                       const badge = isActive
-                        ? { text: t.row.active, variant: "accent" as const }
+                        ? { text: t.row.active, variant: "accent" as const, icon: "active" as const }
                         : !linked
-                          ? { text: t.row.oauth, variant: "warning" as const }
+                          ? { text: t.row.oauth, variant: "warning" as const, icon: "oauth" as const }
                           : exhausted
-                            ? { text: t.row.limit, variant: "danger" as const }
+                            ? { text: t.row.limit, variant: "danger" as const, icon: "limit" as const }
                             : null;
 
                       return (
@@ -251,8 +253,8 @@ export function App() {
                                   ? "dot dot--exhausted"
                                   : "dot dot--codex"
                           }
-                          title={account.label}
-                          subtitle={formatEmail(account.email, state.settings.maskEmails, t.row.noEmail)}
+                          title={accountDisplayName(account, state.settings.maskEmails)}
+                          subtitle={null}
                           plan={formatPlan(account.planType) || null}
                           badge={badge}
                           isActive={isActive}
@@ -347,11 +349,11 @@ export function App() {
                       const secondary = account.cachedUsage?.secondaryWindow ?? null;
 
                       const badge = isActive
-                        ? { text: t.row.active, variant: "claude" as const }
+                        ? { text: t.row.active, variant: "claude" as const, icon: "active" as const }
                         : !linked
-                          ? { text: t.row.oauth, variant: "warning" as const }
+                          ? { text: t.row.oauth, variant: "warning" as const, icon: "oauth" as const }
                           : exhausted
-                            ? { text: t.row.limit, variant: "danger" as const }
+                            ? { text: t.row.limit, variant: "danger" as const, icon: "limit" as const }
                             : null;
 
                       return (
@@ -359,8 +361,8 @@ export function App() {
                           key={account.id}
                           lang={lang}
                           dotClass={!linked ? "dot dot--pending" : exhausted ? "dot dot--exhausted" : "dot dot--claude"}
-                          title={account.label}
-                          subtitle={formatEmail(account.email, state.settings.maskEmails, t.row.noEmail)}
+                          title={accountDisplayName(account, state.settings.maskEmails)}
+                          subtitle={null}
                           plan={formatPlan(account.planType) || null}
                           badge={badge}
                           isActive={isActive}
@@ -433,6 +435,7 @@ export function App() {
                           dotClass="dot dot--antigravity"
                           title={group.name}
                           nowMs={nowMs}
+                          isRefreshing={state.isRefreshingAntigravity}
                           meters={[
                             {
                               label: t.row.window5h,
@@ -448,7 +451,8 @@ export function App() {
                               resetLabel: weekly?.resetLabel ?? null,
                               baseColor: "var(--weekly)",
                               showPacing: true,
-                              windowSeconds: 604_800
+                              windowSeconds: 604_800,
+                              weeklyPctPerFiveHour: getAntigravityPctPerFiveHour(group.name, state.settings)
                             }
                           ]}
                         />
@@ -466,7 +470,8 @@ export function App() {
                             : state.antigravity.status === "cliMissing"
                               ? t.antigravity.cliMissing
                               : t.antigravity.error,
-                        variant: state.antigravity.status === "signedOut" ? "warning" : "danger"
+                        variant: state.antigravity.status === "signedOut" ? "warning" : "danger",
+                        icon: state.antigravity.status === "signedOut" ? "warn" : "error"
                       }}
                       isLinked={false}
                       unlinkedNote={state.antigravity.errorMessage ?? t.antigravity.signedOut}

@@ -1,4 +1,4 @@
-import type { CodexAccount } from "./types";
+import type { AppSettings, CodexAccount } from "./types";
 import { remainingPercent } from "./ordering";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
@@ -27,7 +27,7 @@ export function computeWeeklyBurnWindows(params: {
     return null;
   }
 
-  const pctPerWindow = Math.max(5, Math.min(50, params.weeklyPctPerFiveHour || 16));
+  const pctPerWindow = Math.max(5, Math.min(100, params.weeklyPctPerFiveHour || 16));
   const rawNeeded = weeklyRemainingPct / pctPerWindow;
   const windowsNeeded = Math.round(rawNeeded * 10) / 10;
 
@@ -56,6 +56,16 @@ export function computeWeeklyBurnWindows(params: {
     atRisk: windowsAvailable !== null && windowsNeeded > windowsAvailable,
     label: `~${formatted}×5h`
   };
+}
+
+export function getAntigravityPctPerFiveHour(
+  groupName: string,
+  settings: Pick<AppSettings, "antigravityGeminiPctPerFiveHour" | "antigravityClaudePctPerFiveHour">
+): number {
+  if (/claude|gpt/i.test(groupName)) {
+    return settings.antigravityClaudePctPerFiveHour || 50;
+  }
+  return settings.antigravityGeminiPctPerFiveHour || 25;
 }
 
 export function computePoolBurnWindows(

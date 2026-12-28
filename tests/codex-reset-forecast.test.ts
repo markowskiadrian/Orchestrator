@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyForecastLikelihood,
   computeEstimatedNextWindow,
   decodeCodexResetForecast,
   evaluateBurnReminder
@@ -73,7 +74,19 @@ describe("codex-reset forecast", () => {
     }, now.getTime());
 
     expect(summary.level).toBe("burnNow");
+    expect(summary.likelihoodTier).toBe("veryLikely");
     expect(summary.accountsWithHeadroom).toBe(1);
     expect(summary.bestCandidate?.accountId).toBe("1");
+    expect(summary.bestCandidate?.label).toBe("w@example.test");
+  });
+
+  it("classifies likelihood tiers cleanly across probability thresholds", () => {
+    expect(classifyForecastLikelihood(11, 20, false)).toBe("unlikely");
+    expect(classifyForecastLikelihood(26, 30, false)).toBe("possible");
+    expect(classifyForecastLikelihood(15, 45, false)).toBe("possible");
+    expect(classifyForecastLikelihood(42, 50, false)).toBe("likely");
+    expect(classifyForecastLikelihood(20, 62, false)).toBe("likely");
+    expect(classifyForecastLikelihood(65, 80, false)).toBe("veryLikely");
+    expect(classifyForecastLikelihood(10, 15, true)).toBe("veryLikely");
   });
 });

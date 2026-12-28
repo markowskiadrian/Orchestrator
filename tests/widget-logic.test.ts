@@ -37,6 +37,7 @@ function makeState(accounts: CodexAccount[]): OrchestratorState {
     isRefreshingForecast: false,
     burnReminder: {
       level: "none",
+      likelihoodTier: "unlikely",
       effectiveProb24h: null,
       effectiveProb48h: null,
       accountsWithHeadroom: 0,
@@ -103,5 +104,37 @@ describe("selectCompactWidgetTarget", () => {
     const target = selectCompactWidgetTarget(state, nowMs);
     expect(target?.id).toBe("soon");
     expect(target?.reason).toBe("soonestReset");
+    expect(target?.label).toBe("soon@example.test");
+    expect(target?.providerName).toBe("Codex");
+  });
+
+  it("filters widget target by provider when widgetProviderFilter is set", () => {
+    const state = makeState([makeAccount("cx", 0, 9000, 10)]);
+    state.antigravity = {
+      status: "connected",
+      description: null,
+      groups: [
+        {
+          name: "Claude / GPT",
+          description: null,
+          buckets: [
+            { id: "5h", label: "5h", window: "5h", remainingPercent: 80, resetAt: iso(1800), resetLabel: null, description: null },
+            { id: "7d", label: "7d", window: "weekly", remainingPercent: 50, resetAt: iso(86400 * 3), resetLabel: null, description: null }
+          ]
+        }
+      ],
+      rawOutput: null,
+      errorMessage: null,
+      fetchedAt: iso(0)
+    };
+
+    const agTarget = selectCompactWidgetTarget(state, nowMs, "antigravity");
+    expect(agTarget?.provider).toBe("antigravity");
+    expect(agTarget?.providerName).toBe("Antigravity");
+    expect(agTarget?.label).toBe("Claude / GPT");
+    expect(agTarget?.weeklyPctPerFiveHour).toBe(50);
+
+    const clTarget = selectCompactWidgetTarget(state, nowMs, "claude");
+    expect(clTarget).toBeNull();
   });
 });

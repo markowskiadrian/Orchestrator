@@ -21,7 +21,8 @@ Orchestrator solves that directly:
 - **Visual multi-account roster** — Add your entire pool at once (for example 5 accounts) so every row stays visible side-by-side. Ready accounts float to the top; exhausted accounts sort by soonest reset; unlinked slots sit clearly distinct from `0%`.
 - **1-click browser OAuth switching** — Link any slot or switch accounts by launching `codex login` straight into the browser, or swap instantly when tokens are already stored locally (with rotated tokens synced back before overwriting).
 - **Reset-driven refresh (zero idle polling)** — Instead of hammering endpoints every few minutes, Orchestrator sleeps until the earliest `reset_at` timestamp (+10 s buffer) and checks only the account(s) whose window just rolled over. Manual refresh is always one click away.
-- **Antigravity CLI monitor** — Parses live `agy usage --json` output across model groups (`Gemini Models`, `Claude and GPT models`) with both 5-hour and weekly quotas, exact reset countdowns, plain-text fallback, and expandable raw CLI output.
+- **Antigravity CLI monitor** — Parses live `agy usage --json` output across model groups (`Gemini Models`, `Claude and GPT models`) with both 5-hour and weekly quotas, 5-hour burn-window estimates (`~25%`/5h for Gemini, `~50%`/5h for Claude/GPT), exact reset countdowns, plain-text fallback, and expandable raw CLI output.
+- **Desktop widgets (macOS WidgetKit + floating overlay)** — Use the lightweight or full floating widget on macOS and Windows, or build the native macOS WidgetKit extension (`npm run build:macos-widget`) to pin Codex, Claude, and Antigravity limits directly onto your macOS Desktop.
 - **Manual & scheduled warm-ups** — Sends an isolated ephemeral prompt (`codex exec --ephemeral`) without touching your active session, manually or on schedule (post-reset, daily time, or both) with a 30-minute per-account cooldown.
 - **Cross-platform tray & themes** — Works natively on macOS (menu bar + hidden-inset titlebar) and Windows (system tray + themed overlay), with Dark Graphite and Cool Light themes plus email masking for screen sharing.
 
@@ -63,6 +64,9 @@ npm test
 ```bash
 # macOS (.dmg + .app in release/)
 npm run package:mac
+
+# Native macOS Desktop Widget (WidgetKit companion app)
+npm run build:macos-widget
 
 # Windows (NSIS installer + portable .exe in release/)
 npm run package:win

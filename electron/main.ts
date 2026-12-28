@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { accountDisplayName } from "./core/account-display";
 import { fetchAntigravityUsage } from "./core/antigravity";
 import { withChatGPTRestart } from "./core/app-lifecycle";
 import {
@@ -60,11 +61,13 @@ import {
   upsertAccountFromAuthJson,
   writeFileSecureAtomic
 } from "./core/vault";
+import { writeWidgetSnapshot } from "./core/widget-snapshot";
 
 const WARMUP_COOLDOWN_MS = 30 * 60_000;
+const WIDGET_RELOAD_THROTTLE_MS = 5_000;
 const WIDGET_SIZES: Record<WidgetMode, { width: number; height: number }> = {
-  compact: { width: 312, height: 146 },
-  advanced: { width: 356, height: 460 }
+  compact: { width: 328, height: 176 },
+  advanced: { width: 372, height: 488 }
 };
 
 let mainWindow: BrowserWindow | null = null;
@@ -111,6 +114,8 @@ let forecastTimer: NodeJS.Timeout | null = null;
 let dailyWarmupTimer: NodeJS.Timeout | null = null;
 let widgetSaveTimer: NodeJS.Timeout | null = null;
 let lastDailyWarmupDay: string | null = null;
+let lastWidgetSnapshotHash = "";
+let lastWidgetReloadAtMs = 0;
 
 function isPl(): boolean {
   return settings?.language === "pl";
@@ -137,12 +142,52 @@ function createTrayIcon(): Electron.NativeImage {
   return img;
 }
 
+function findNativeWidgetApp(): string | null {
+  if (process.platform !== "darwin") return null;
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, "Applications", "OrchestratorWidgets.app"),
+    "/Applications/OrchestratorWidgets.app",
+    path.resolve(process.cwd(), "release", "OrchestratorWidgets.app")
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function reloadNativeWidgetsQuietly(snapshotJson: string): void {
+  if (process.platform !== "darwin") return;
+  const now = Date.now();
+  const hashKey = snapshotJson.replace(/"generatedAt":\s*"[^"]+"/, "");
+  if (hashKey === lastWidgetSnapshotHash) return;
+  if (now - lastWidgetReloadAtMs < WIDGET_RELOAD_THROTTLE_MS) return;
+
+  const helperApp = findNativeWidgetApp();
+  if (!helperApp) return;
+  const bin = path.join(helperApp, "Contents", "MacOS", "OrchestratorWidgets");
+  if (!fs.existsSync(bin)) return;
+
+  lastWidgetSnapshotHash = hashKey;
+  lastWidgetReloadAtMs = now;
+  try {
+    spawn(bin, ["--reload-widgets"], { detached: true, stdio: "ignore" }).unref();
+  } catch {
+    // Ignore reload spawn issues so the main app stays unaffected.
+  }
+}
+
 function getAllResetCandidates() {
   return [
-    ...accounts.map((a) => ({ id: a.id, label: a.label, isLinked: Boolean(a.rawAuthJson), cachedUsage: a.cachedUsage })),
+    ...accounts.map((a) => ({
+      id: a.id,
+      label: accountDisplayName(a, settings?.maskEmails ?? false),
+      isLinked: Boolean(a.rawAuthJson),
+      cachedUsage: a.cachedUsage
+    })),
     ...claudeAccounts.map((a) => ({
       id: `claude:${a.id}`,
-      label: a.label,
+      label: accountDisplayName(a, settings?.maskEmails ?? false),
       isLinked: Boolean(a.rawCredentialsJson),
       cachedUsage: a.cachedUsage
     }))
@@ -198,6 +243,8 @@ function emitState(): void {
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     widgetWindow.webContents.send("state:changed", state);
   }
+  const snapshotJson = writeWidgetSnapshot(state);
+  reloadNativeWidgetsQuietly(snapshotJson);
   updateTrayMenu();
 }
 
@@ -613,12 +660,13 @@ async function warmupSingleAccount(accountId: string): Promise<void> {
   }
 
   warmingAccountIds.delete(accountId);
+  const display = accountDisplayName(target, settings.maskEmails);
   if (result.succeeded) {
-    setStatus(isPl() ? `Rozgrzano: ${target.label}` : `Warmed up: ${target.label}`);
+    setStatus(isPl() ? `Rozgrzano: ${display}` : `Warmed up: ${display}`);
     await refreshAccounts([accountId]);
     scheduleNextReset();
   } else {
-    setError(`${target.label}: ${result.message}`);
+    setError(`${display}: ${result.message}`);
   }
 }
 
@@ -681,14 +729,15 @@ async function startOAuth(options: {
     recomputeActive();
 
     if (upserted.alreadyLinked) {
-      const who = upserted.account.email || upserted.account.label;
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
       setError(
         isPl()
           ? `Przeglądarka zalogowała istniejące konto (${who}) — zaktualizowano tokeny. Wyloguj się z chatgpt.com, aby dodać inne.`
           : `Browser signed into existing account (${who}) — tokens updated. Sign out of chatgpt.com to add a different one.`
       );
     } else {
-      setStatus(isPl() ? `Połączono: ${upserted.account.label}` : `Connected: ${upserted.account.label}`);
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
+      setStatus(isPl() ? `Połączono: ${who}` : `Connected: ${who}`);
     }
 
     await refreshAccounts([upserted.account.id]);
@@ -722,7 +771,8 @@ async function performCodexSwitch(accountId: string): Promise<void> {
     });
     persistVault();
     recomputeActive();
-    setStatus(isPl() ? `Przełączono na ${target.label}` : `Switched to ${target.label}`);
+    const who = accountDisplayName(target, settings.maskEmails);
+    setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
   } catch (err) {
     setError(err instanceof Error ? err.message : String(err));
   }
@@ -848,7 +898,8 @@ function updateTrayMenu(): void {
   if (process.platform === "darwin") {
     tray.setTitle(activePct ? ` ${activePct}` : "");
   }
-  tray.setToolTip(active ? `Orchestrator · ${active.label}${activePct ? ` (${activePct})` : ""}` : "Orchestrator");
+  const activeName = active ? accountDisplayName(active, settings.maskEmails) : null;
+  tray.setToolTip(activeName ? `Orchestrator · ${activeName}${activePct ? ` (${activePct})` : ""}` : "Orchestrator");
 
   const ordered = orderAccounts(accounts, settings.sortMode);
   const accountItems: Electron.MenuItemConstructorOptions[] = ordered.map((account) => {
@@ -857,7 +908,7 @@ function updateTrayMenu(): void {
       ? `${Math.round(remainingPercent(account.cachedUsage.primaryWindow.usedPercent))}%`
       : account.rawAuthJson ? "—" : "OAuth";
     return {
-      label: `${isCurrent ? "● " : ""}${account.label} (${pct})`,
+      label: `${isCurrent ? "● " : ""}${accountDisplayName(account, settings.maskEmails)} (${pct})`,
       enabled: !isCurrent,
       click: () => void performCodexSwitch(account.id)
     };
@@ -985,7 +1036,8 @@ function registerIpc(): void {
       accounts = upserted.accounts;
       persistVault();
       recomputeActive();
-      setStatus(isPl() ? `Zapisano: ${upserted.account.label}` : `Saved: ${upserted.account.label}`);
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
+      setStatus(isPl() ? `Zapisano: ${who}` : `Saved: ${who}`);
       await refreshAccounts([upserted.account.id]);
       scheduleNextReset();
       return true;
@@ -1008,7 +1060,8 @@ function registerIpc(): void {
       accounts = upserted.accounts;
       persistVault();
       recomputeActive();
-      setStatus(isPl() ? `Zapisano: ${upserted.account.label}` : `Saved: ${upserted.account.label}`);
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
+      setStatus(isPl() ? `Zapisano: ${who}` : `Saved: ${who}`);
       await refreshAccounts([upserted.account.id]);
       scheduleNextReset();
       return true;
@@ -1076,7 +1129,8 @@ function registerIpc(): void {
   ipcMain.handle("accounts:export", async (_event, accountId: string) => {
     const target = accounts.find((a) => a.id === accountId);
     if (!target || !target.rawAuthJson) return false;
-    const safeName = target.label.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "codex-account";
+    const rawName = accountDisplayName(target, false);
+    const safeName = rawName.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "codex-account";
     const result = await dialog.showSaveDialog({
       title: isPl() ? "Eksportuj auth.json" : "Export auth.json",
       defaultPath: `${safeName}.auth.json`,
@@ -1099,8 +1153,10 @@ function registerIpc(): void {
     persistVault();
     recomputeActive();
     scheduleNextReset();
-    if (target) setStatus(isPl() ? `Usunięto: ${target.label}` : `Removed: ${target.label}`);
-    else emitState();
+    if (target) {
+      const who = accountDisplayName(target, settings.maskEmails);
+      setStatus(isPl() ? `Usunięto: ${who}` : `Removed: ${who}`);
+    } else emitState();
   });
 
   // Claude handlers
@@ -1123,7 +1179,8 @@ function registerIpc(): void {
       claudeAccounts = upserted.accounts;
       persistVault();
       recomputeActive();
-      setStatus(isPl() ? `Zapisano: ${upserted.account.label}` : `Saved: ${upserted.account.label}`);
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
+      setStatus(isPl() ? `Zapisano: ${who}` : `Saved: ${who}`);
       await refreshClaudeAccounts([upserted.account.id]);
       scheduleNextReset();
       return true;
@@ -1146,7 +1203,8 @@ function registerIpc(): void {
       claudeAccounts = upserted.accounts;
       persistVault();
       recomputeActive();
-      setStatus(isPl() ? `Zapisano: ${upserted.account.label}` : `Saved: ${upserted.account.label}`);
+      const who = accountDisplayName(upserted.account, settings.maskEmails);
+      setStatus(isPl() ? `Zapisano: ${who}` : `Saved: ${who}`);
       await refreshClaudeAccounts([upserted.account.id]);
       scheduleNextReset();
       return true;
@@ -1165,7 +1223,8 @@ function registerIpc(): void {
     try {
       await writeLiveClaudeCredentials(target.rawCredentialsJson);
       recomputeActive();
-      setStatus(isPl() ? `Przełączono na ${target.label}` : `Switched to ${target.label}`);
+      const who = accountDisplayName(target, settings.maskEmails);
+      setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1193,8 +1252,10 @@ function registerIpc(): void {
     persistVault();
     recomputeActive();
     scheduleNextReset();
-    if (target) setStatus(isPl() ? `Usunięto: ${target.label}` : `Removed: ${target.label}`);
-    else emitState();
+    if (target) {
+      const who = accountDisplayName(target, settings.maskEmails);
+      setStatus(isPl() ? `Usunięto: ${who}` : `Removed: ${who}`);
+    } else emitState();
   });
 
   ipcMain.handle("claude:open-login", () => {
@@ -1226,6 +1287,42 @@ function registerIpc(): void {
   ipcMain.handle("widget:set-pos", (_event, pos: { x: number; y: number }) => {
     settings = { ...settings, widgetPosition: pos };
     persistVault();
+  });
+
+  ipcMain.handle("widget:open-native-helper", () => {
+    if (process.platform !== "darwin") {
+      return {
+        installed: false,
+        message: isPl() ? "Natywny widget jest dostępny tylko na macOS." : "Native desktop widget is macOS-only."
+      };
+    }
+    const state = buildState();
+    const snapshotJson = writeWidgetSnapshot(state);
+    const helperApp = findNativeWidgetApp();
+    if (!helperApp) {
+      return {
+        installed: false,
+        message: isPl()
+          ? "Nie znaleziono OrchestratorWidgets.app — uruchom npm run build:macos-widget."
+          : "OrchestratorWidgets.app not found — run npm run build:macos-widget."
+      };
+    }
+    try {
+      spawn("open", ["-a", helperApp], { detached: true, stdio: "ignore" }).unref();
+      lastWidgetSnapshotHash = "";
+      reloadNativeWidgetsQuietly(snapshotJson);
+      return {
+        installed: true,
+        message: isPl()
+          ? "Otwarto pomocnika widgetu. Kliknij PPM na pulpit → Edytuj widgety → Orchestrator."
+          : "Widget helper opened. Right-click Desktop → Edit Widgets → Orchestrator."
+      };
+    } catch (err) {
+      return {
+        installed: false,
+        message: err instanceof Error ? err.message : String(err)
+      };
+    }
   });
 
   ipcMain.handle("window:focus-main", (_event, view?: ActiveView) => {

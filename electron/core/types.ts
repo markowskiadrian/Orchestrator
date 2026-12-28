@@ -5,8 +5,10 @@ export type AccountSortMode = "soonestReset" | "alphabetical";
 export type WarmupScheduleMode = "off" | "afterFiveHourReset" | "dailyTime" | "both";
 export type ActiveView = "overview" | "codex" | "claude" | "antigravity" | "settings";
 export type ForecastConfidence = "low" | "medium" | "high" | "unknown";
+export type ForecastLikelihoodTier = "unlikely" | "possible" | "likely" | "veryLikely";
 export type BurnAlertLevel = "none" | "watch" | "burnSoon" | "burnNow";
 export type WidgetMode = "compact" | "advanced";
+export type WidgetProviderFilter = "all" | "codex" | "claude" | "antigravity";
 export type UpdateStatus = "idle" | "checking" | "available" | "downloading" | "downloaded" | "upToDate" | "error";
 
 export interface AppUpdateState {
@@ -55,6 +57,7 @@ export interface CodexResetForecastSnapshot {
   estimatedNextEndAt: string | null;
   isEstimatedOverdue: boolean;
   contextState: string | null;
+  contextCopy: string | null;
   activeSignal: ForecastSignal | null;
   latestAlertUrl: string | null;
 }
@@ -69,6 +72,7 @@ export interface BurnCandidate {
 
 export interface BurnReminderSummary {
   level: BurnAlertLevel;
+  likelihoodTier: ForecastLikelihoodTier;
   effectiveProb24h: number | null;
   effectiveProb48h: number | null;
   accountsWithHeadroom: number;
@@ -170,10 +174,13 @@ export interface AppSettings {
   resetBurnThresholdPct: number;
   widgetVisible: boolean;
   widgetMode: WidgetMode;
+  widgetProviderFilter: WidgetProviderFilter;
   widgetAlwaysOnTop: boolean;
   widgetPosition: { x: number; y: number } | null;
   autoCheckUpdates: boolean;
   weeklyPctPerFiveHour: number;
+  antigravityGeminiPctPerFiveHour: number;
+  antigravityClaudePctPerFiveHour: number;
 }
 
 export interface DiagnosticsInfo {
@@ -264,6 +271,7 @@ export interface OrchestratorAPI {
   toggleWidget: (visible?: boolean) => Promise<boolean>;
   setWidgetMode: (mode: WidgetMode) => Promise<void>;
   setWidgetBounds: (pos: { x: number; y: number }) => Promise<void>;
+  openNativeWidgetHelper: () => Promise<{ installed: boolean; message: string }>;
   focusMainWindow: (view?: ActiveView) => Promise<void>;
   openExternal: (url: string) => Promise<boolean>;
   onNavigateView: (listener: (view: ActiveView) => void) => () => void;
@@ -290,8 +298,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   resetBurnThresholdPct: 35,
   widgetVisible: false,
   widgetMode: "compact",
+  widgetProviderFilter: "all",
   widgetAlwaysOnTop: false,
   widgetPosition: null,
   autoCheckUpdates: true,
-  weeklyPctPerFiveHour: 16
+  weeklyPctPerFiveHour: 16,
+  antigravityGeminiPctPerFiveHour: 25,
+  antigravityClaudePctPerFiveHour: 50
 };

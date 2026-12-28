@@ -38,6 +38,7 @@ const api: OrchestratorAPI = {
   toggleWidget: (visible?: boolean) => ipcRenderer.invoke("widget:toggle", visible),
   setWidgetMode: (mode: WidgetMode) => ipcRenderer.invoke("widget:set-mode", mode),
   setWidgetBounds: (pos: { x: number; y: number }) => ipcRenderer.invoke("widget:set-pos", pos),
+  openNativeWidgetHelper: () => ipcRenderer.invoke("widget:open-native-helper"),
   focusMainWindow: (view?: ActiveView) => ipcRenderer.invoke("window:focus-main", view),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
   onNavigateView: (listener) => {

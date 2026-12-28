@@ -11,7 +11,8 @@ const en = {
   nav: {
     expand: "Expand sidebar",
     collapse: "Collapse sidebar",
-    local: "Local"
+    local: "Local only · No cloud",
+    localTooltip: "Credentials are stored locally on this device (0600). No cloud sync, no telemetry."
   },
   toolbar: {
     showEmails: "Show emails",
@@ -72,7 +73,19 @@ const en = {
     watch: "Watch",
     calm: "Calm",
     loading: "Fetching forecast...",
-    openSite: "Open codex-reset.com"
+    openSite: "Open codex-reset.com",
+    likelihood: {
+      unlikely: "Unlikely soon",
+      possible: "Possible",
+      likely: "Quite likely",
+      veryLikely: "Very likely — burn now"
+    },
+    likelihoodHint: {
+      unlikely: "Low reset chance in the next 24h — normal usage pace is fine.",
+      possible: "Moderate chance within 24–48h — keep an eye on remaining weekly quota.",
+      likely: "Reset is quite likely (≥40%) — good time to burn remaining quota.",
+      veryLikely: "High probability or active signal — prioritize burning unused quota now."
+    }
   },
   widget: {
     fullReady: "Full ready",
@@ -82,7 +95,13 @@ const en = {
     advanced: "All",
     openMain: "Open app",
     empty: "No linked accounts yet",
-    pin: "Pin on top"
+    pin: "Pin on top",
+    allProviders: "All",
+    providerFilter: "Show providers",
+    nativeWidgetTitle: "macOS Desktop Widget",
+    nativeWidgetSub: "Add directly to your macOS Desktop via Edit Widgets → Orchestrator.",
+    nativeWidgetOpen: "Open widget helper",
+    nativeWidgetHint: "Right-click Desktop → Edit Widgets → Orchestrator"
   },
   antigravity: {
     signedOut: "Signed out",
@@ -142,11 +161,16 @@ const en = {
     forecastEnabled: "Fetch codex-reset.com forecast",
     forecastAlerts: "Desktop burn notifications",
     forecastThreshold: "Alert threshold (%)",
-    burnEstimate: "Weekly % per 5h window",
+    burnEstimate: "Codex / Claude % per 5h window",
     burnEstimateSub: "Used to estimate how many 5h windows remain to burn weekly quota.",
+    burnEstimateAgGemini: "Antigravity Gemini % per 5h",
+    burnEstimateAgGeminiSub: "Default 25% (~4 full 5h windows per week).",
+    burnEstimateAgClaude: "Antigravity Claude / GPT % per 5h",
+    burnEstimateAgClaudeSub: "Default 50% (2 full 5h windows per week).",
     widgetSection: "Desktop widget",
-    widgetShow: "Show desktop widget",
+    widgetShow: "Show floating widget",
     widgetMode: "Widget layout",
+    widgetFilter: "Providers shown",
     widgetTop: "Float above other windows",
     updatesSection: "Updates",
     autoCheckUpdates: "Check GitHub releases automatically",
@@ -183,7 +207,8 @@ const pl: typeof en = {
   nav: {
     expand: "Rozwiń pasek",
     collapse: "Zwiń pasek",
-    local: "Lokalnie"
+    local: "Tylko lokalnie · Bez chmury",
+    localTooltip: "Poświadczenia są zapisane wyłącznie lokalnie (0600). Bez chmury i bez telemetrii."
   },
   toolbar: {
     showEmails: "Pokaż e-maile",
@@ -244,7 +269,19 @@ const pl: typeof en = {
     watch: "Obserwuj",
     calm: "Spokojnie",
     loading: "Pobieram prognozę...",
-    openSite: "Otwórz codex-reset.com"
+    openSite: "Otwórz codex-reset.com",
+    likelihood: {
+      unlikely: "Mało prawdopodobny",
+      possible: "Możliwy",
+      likely: "Całkiem możliwy",
+      veryLikely: "Bardzo możliwy — przepalaj"
+    },
+    likelihoodHint: {
+      unlikely: "Niska szansa resetu w 24h — korzystaj w normalnym tempie.",
+      possible: "Umiarkowana szansa w 24–48h — miej oko na tygodniowy zapas.",
+      likely: "Reset jest całkiem możliwy (≥40%) — dobry moment, by zużyć zapas.",
+      veryLikely: "Wysokie prawdopodobieństwo lub aktywny sygnał — przepalaj niewykorzystany limit."
+    }
   },
   widget: {
     fullReady: "Pełny limit",
@@ -254,7 +291,13 @@ const pl: typeof en = {
     advanced: "Wszystko",
     openMain: "Otwórz",
     empty: "Brak podpiętych kont",
-    pin: "Zawsze na wierzchu"
+    pin: "Zawsze na wierzchu",
+    allProviders: "Wszystko",
+    providerFilter: "Widoczni dostawcy",
+    nativeWidgetTitle: "Natywny widget macOS",
+    nativeWidgetSub: "Dodaj bezpośrednio na pulpit macOS: Edytuj widgety → Orchestrator.",
+    nativeWidgetOpen: "Otwórz pomocnika",
+    nativeWidgetHint: "PPM na pulpit → Edytuj widgety → Orchestrator"
   },
   antigravity: {
     signedOut: "Wylogowane",
@@ -314,11 +357,16 @@ const pl: typeof en = {
     forecastEnabled: "Pobieraj prognozę z codex-reset.com",
     forecastAlerts: "Powiadomienia o przepaleniu limitu",
     forecastThreshold: "Próg alertu (%)",
-    burnEstimate: "% limitu tyg. na okno 5h",
+    burnEstimate: "Codex / Claude % na okno 5h",
     burnEstimateSub: "Służy do wyliczenia, ile okien 5h trzeba przepalić, by zużyć limit.",
+    burnEstimateAgGemini: "Antigravity Gemini % na 5h",
+    burnEstimateAgGeminiSub: "Domyślnie 25% (~4 pełne okna 5h w tygodniu).",
+    burnEstimateAgClaude: "Antigravity Claude / GPT % na 5h",
+    burnEstimateAgClaudeSub: "Domyślnie 50% (2 pełne okna 5h w tygodniu).",
     widgetSection: "Widget pulpitu",
-    widgetShow: "Pokaż widget pulpitu",
+    widgetShow: "Pokaż pływający widget",
     widgetMode: "Tryb widgetu",
+    widgetFilter: "Widoczni dostawcy",
     widgetTop: "Zawsze nad innymi oknami",
     updatesSection: "Aktualizacje",
     autoCheckUpdates: "Sprawdzaj wydania na GitHubie automatycznie",

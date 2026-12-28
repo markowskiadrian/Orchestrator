@@ -16,7 +16,8 @@
     "icons": "node scripts/generate-icons.mjs",
     "package:mac": "npm run icons && npm run build && electron-builder --mac --publish never",
     "package:win": "npm run icons && npm run build && electron-builder --win --x64 --publish never",
-    "package:dir": "npm run icons && npm run build && electron-builder --dir --publish never"
+    "package:dir": "npm run icons && npm run build && electron-builder --dir --publish never",
+    "build:macos-widget": "bash scripts/build-macos-widget.sh"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

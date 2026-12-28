@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { computePoolBurnWindows, computeWeeklyBurnWindows } from "../electron/core/burn-calc";
+import {
+  computePoolBurnWindows,
+  computeWeeklyBurnWindows,
+  getAntigravityPctPerFiveHour
+} from "../electron/core/burn-calc";
 import type { CodexAccount } from "../electron/core/types";
 
 describe("burn-calc", () => {
@@ -67,5 +71,32 @@ describe("burn-calc", () => {
     const pool = computePoolBurnWindows([make("a", 20), make("b", 52)], 16, nowMs);
     expect(pool.accountCount).toBe(2);
     expect(pool.totalNeeded).toBe(8);
+  });
+
+  it("computes Antigravity burn windows for Gemini (25%) and Claude / GPT (50%)", () => {
+    const agSettings = {
+      antigravityGeminiPctPerFiveHour: 25,
+      antigravityClaudePctPerFiveHour: 50
+    };
+    expect(getAntigravityPctPerFiveHour("Gemini", agSettings)).toBe(25);
+    expect(getAntigravityPctPerFiveHour("Claude / GPT", agSettings)).toBe(50);
+
+    const gemini = computeWeeklyBurnWindows({
+      weeklyRemainingPct: 100,
+      weeklyResetAt: new Date(nowMs + 100 * 3_600_000).toISOString(),
+      weeklyPctPerFiveHour: getAntigravityPctPerFiveHour("Gemini", agSettings),
+      nowMs
+    });
+    expect(gemini?.windowsNeeded).toBe(4);
+    expect(gemini?.label).toBe("~4×5h");
+
+    const claudeGpt = computeWeeklyBurnWindows({
+      weeklyRemainingPct: 100,
+      weeklyResetAt: new Date(nowMs + 100 * 3_600_000).toISOString(),
+      weeklyPctPerFiveHour: getAntigravityPctPerFiveHour("Claude / GPT", agSettings),
+      nowMs
+    });
+    expect(claudeGpt?.windowsNeeded).toBe(2);
+    expect(claudeGpt?.label).toBe("~2×5h");
   });
 });

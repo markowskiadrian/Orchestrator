@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { accountDisplayName } from "../../electron/core/account-display";
 import type {
   AccountSortMode,
   AppLanguage,
@@ -5,7 +7,8 @@ import type {
   AppTheme,
   OrchestratorState,
   RefreshPolicy,
-  WarmupScheduleMode
+  WarmupScheduleMode,
+  WidgetProviderFilter
 } from "../../electron/core/types";
 import { formatCountdown, formatTimeShort } from "../lib/format";
 import { getStrings } from "../lib/i18n";
@@ -21,6 +24,7 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
   const { settings, diagnostics, nextScheduledCheck } = state;
   const t = getStrings(settings.language);
   const lang = settings.language;
+  const [nativeWidgetStatus, setNativeWidgetStatus] = useState<string | null>(null);
 
   const nextLabel = (() => {
     if (settings.refreshPolicy === "manual") return t.settings.noChecks;
@@ -182,12 +186,54 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
             <input
               type="number"
               min={5}
-              max={50}
+              max={100}
               step={1}
               value={settings.weeklyPctPerFiveHour}
               onChange={(e) => {
                 const v = Number(e.target.value);
-                if (Number.isFinite(v)) onUpdateSettings({ weeklyPctPerFiveHour: Math.max(5, Math.min(50, Math.round(v))) });
+                if (Number.isFinite(v)) onUpdateSettings({ weeklyPctPerFiveHour: Math.max(5, Math.min(100, Math.round(v))) });
+              }}
+              style={{ width: 72 }}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.burnEstimateAgGemini}</strong>
+              <span>{t.settings.burnEstimateAgGeminiSub}</span>
+            </div>
+            <input
+              type="number"
+              min={5}
+              max={100}
+              step={1}
+              value={settings.antigravityGeminiPctPerFiveHour}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) {
+                  onUpdateSettings({ antigravityGeminiPctPerFiveHour: Math.max(5, Math.min(100, Math.round(v))) });
+                }
+              }}
+              style={{ width: 72 }}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
+              <strong>{t.settings.burnEstimateAgClaude}</strong>
+              <span>{t.settings.burnEstimateAgClaudeSub}</span>
+            </div>
+            <input
+              type="number"
+              min={5}
+              max={100}
+              step={1}
+              value={settings.antigravityClaudePctPerFiveHour}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) {
+                  onUpdateSettings({ antigravityClaudePctPerFiveHour: Math.max(5, Math.min(100, Math.round(v))) });
+                }
               }}
               style={{ width: 72 }}
             />
@@ -234,6 +280,21 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
 
           <div className="settings-row">
             <div className="settings-row__info">
+              <strong>{t.settings.widgetFilter}</strong>
+            </div>
+            <select
+              value={settings.widgetProviderFilter}
+              onChange={(e) => onUpdateSettings({ widgetProviderFilter: e.target.value as WidgetProviderFilter })}
+            >
+              <option value="all">{t.widget.allProviders}</option>
+              <option value="codex">Codex</option>
+              <option value="claude">Claude</option>
+              <option value="antigravity">Antigravity</option>
+            </select>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__info">
               <strong>{t.settings.widgetTop}</strong>
             </div>
             <button
@@ -243,6 +304,26 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
               onClick={() => onUpdateSettings({ widgetAlwaysOnTop: !settings.widgetAlwaysOnTop })}
             />
           </div>
+
+          {diagnostics.platform === "darwin" && (
+            <div className="settings-row">
+              <div className="settings-row__info">
+                <strong>{t.widget.nativeWidgetTitle}</strong>
+                <span>{nativeWidgetStatus ?? t.widget.nativeWidgetSub}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => {
+                  void window.orchestrator.openNativeWidgetHelper().then((res) => {
+                    setNativeWidgetStatus(res.message);
+                  });
+                }}
+              >
+                {t.widget.nativeWidgetOpen}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -330,20 +411,23 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
             </div>
           )}
 
-          {state.accounts.map((account) => (
-            <div className="settings-row" key={account.id}>
-              <div className="settings-row__info">
-                <strong>{account.label}</strong>
+          {state.accounts.map((account) => {
+            const display = accountDisplayName(account, settings.maskEmails);
+            return (
+              <div className="settings-row" key={account.id}>
+                <div className="settings-row__info">
+                  <strong>{display}</strong>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle${account.warmupEnabled ? " is-on" : ""}`}
+                  aria-pressed={account.warmupEnabled}
+                  aria-label={display}
+                  onClick={() => onToggleWarmup(account.id, !account.warmupEnabled)}
+                />
               </div>
-              <button
-                type="button"
-                className={`toggle${account.warmupEnabled ? " is-on" : ""}`}
-                aria-pressed={account.warmupEnabled}
-                aria-label={account.label}
-                onClick={() => onToggleWarmup(account.id, !account.warmupEnabled)}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

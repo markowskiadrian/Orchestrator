@@ -1,3 +1,4 @@
+import { accountDisplayName } from "./account-display";
 import { remainingPercent } from "./ordering";
 import type {
   AppSettings,
@@ -7,6 +8,7 @@ import type {
   CodexAccount,
   CodexResetForecastSnapshot,
   ForecastConfidence,
+  ForecastLikelihoodTier,
   ForecastSignal,
   ForecastTimeWindow
 } from "./types";
@@ -42,6 +44,7 @@ export function createIdleForecastSnapshot(): CodexResetForecastSnapshot {
     estimatedNextEndAt: null,
     isEstimatedOverdue: false,
     contextState: null,
+    contextCopy: null,
     activeSignal: null,
     latestAlertUrl: null
   };
@@ -88,6 +91,7 @@ export function decodeCodexResetForecast(
   const cadence = isRecord(raw.cadence) ? raw.cadence : null;
   const waitComparison = isRecord(raw.wait_comparison) ? raw.wait_comparison : null;
   const context = isRecord(raw.context) ? raw.context : null;
+  const contextCopyObj = isRecord(raw.context_copy) ? raw.context_copy : null;
   const latestAlert = isRecord(raw.latest_alert) ? raw.latest_alert : null;
 
   const probability24h = parsePercent(probs?.rounded_24h, probs?.raw_24h);
@@ -131,6 +135,7 @@ export function decodeCodexResetForecast(
     estimatedNextEndAt: estimated.endAt,
     isEstimatedOverdue: estimated.isOverdue,
     contextState: context && typeof context.state === "string" ? context.state : null,
+    contextCopy: contextCopyObj && typeof contextCopyObj.en === "string" && contextCopyObj.en.trim() ? contextCopyObj.en.trim() : null,
     activeSignal,
     latestAlertUrl: latestAlert && typeof latestAlert.url === "string" ? latestAlert.url : null
   };
@@ -213,6 +218,17 @@ export function computeEstimatedNextWindow(
   };
 }
 
+export function classifyForecastLikelihood(
+  prob24h: number | null,
+  prob48h: number | null,
+  hasActiveSignal: boolean
+): ForecastLikelihoodTier {
+  if (hasActiveSignal || (prob24h ?? 0) >= 65) return "veryLikely";
+  if ((prob24h ?? 0) >= 40 || (prob48h ?? 0) >= 60) return "likely";
+  if ((prob24h ?? 0) >= 20 || (prob48h ?? 0) >= 35) return "possible";
+  return "unlikely";
+}
+
 export function evaluateBurnReminder(
   forecast: CodexResetForecastSnapshot,
   accounts: CodexAccount[],
@@ -222,6 +238,7 @@ export function evaluateBurnReminder(
 ): BurnReminderSummary {
   const effectiveProb24h = maxNonNull(forecast.probability24h, forecast.outlook24h);
   const effectiveProb48h = maxNonNull(forecast.probability48h, forecast.outlook48h);
+  const likelihoodTier = classifyForecastLikelihood(effectiveProb24h, effectiveProb48h, forecast.activeSignal !== null);
 
   const remainingSamples: number[] = [];
   let accountsWithHeadroom = 0;
@@ -247,7 +264,7 @@ export function evaluateBurnReminder(
         bestScore = score;
         bestCandidate = {
           accountId: account.id,
-          label: account.label,
+          label: accountDisplayName(account, false),
           remaining5h,
           remaining7d,
           isActive
@@ -264,6 +281,7 @@ export function evaluateBurnReminder(
   if (!settings.resetForecastEnabled || forecast.status !== "ok") {
     return {
       level: "none",
+      likelihoodTier,
       effectiveProb24h,
       effectiveProb48h,
       accountsWithHeadroom,
@@ -303,6 +321,7 @@ export function evaluateBurnReminder(
 
   return {
     level,
+    likelihoodTier,
     effectiveProb24h,
     effectiveProb48h,
     accountsWithHeadroom,

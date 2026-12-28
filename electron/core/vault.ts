@@ -112,6 +112,12 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
         : 35,
     widgetVisible: typeof raw.widgetVisible === "boolean" ? raw.widgetVisible : false,
     widgetMode: raw.widgetMode === "advanced" ? "advanced" : "compact",
+    widgetProviderFilter:
+      raw.widgetProviderFilter === "codex" ||
+      raw.widgetProviderFilter === "claude" ||
+      raw.widgetProviderFilter === "antigravity"
+        ? raw.widgetProviderFilter
+        : "all",
     widgetAlwaysOnTop: typeof raw.widgetAlwaysOnTop === "boolean" ? raw.widgetAlwaysOnTop : false,
     widgetPosition:
       raw.widgetPosition &&
@@ -126,8 +132,16 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
     autoCheckUpdates: typeof raw.autoCheckUpdates === "boolean" ? raw.autoCheckUpdates : true,
     weeklyPctPerFiveHour:
       typeof raw.weeklyPctPerFiveHour === "number" && Number.isFinite(raw.weeklyPctPerFiveHour)
-        ? Math.max(5, Math.min(50, Math.round(raw.weeklyPctPerFiveHour)))
-        : 16
+        ? Math.max(5, Math.min(100, Math.round(raw.weeklyPctPerFiveHour)))
+        : 16,
+    antigravityGeminiPctPerFiveHour:
+      typeof raw.antigravityGeminiPctPerFiveHour === "number" && Number.isFinite(raw.antigravityGeminiPctPerFiveHour)
+        ? Math.max(5, Math.min(100, Math.round(raw.antigravityGeminiPctPerFiveHour)))
+        : 25,
+    antigravityClaudePctPerFiveHour:
+      typeof raw.antigravityClaudePctPerFiveHour === "number" && Number.isFinite(raw.antigravityClaudePctPerFiveHour)
+        ? Math.max(5, Math.min(100, Math.round(raw.antigravityClaudePctPerFiveHour)))
+        : 50
   };
 }
 
