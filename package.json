@@ -1,0 +1,41 @@
+{
+  "name": "orchestrator",
+  "productName": "Orchestrator",
+  "version": "0.2.0",
+  "description": "Lightweight desktop app for tracking multiple OpenAI Codex accounts, reset-driven limits, direct browser OAuth switching, warm-ups, and Antigravity CLI quotas.",
+  "author": "Adrian Markowski",
+  "license": "SEE LICENSE IN LICENSE",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build:renderer": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "npm run build:renderer && npm run build:electron",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "icons": "node scripts/generate-icons.mjs",
+    "package:mac": "npm run icons && npm run build && electron-builder --mac --publish never",
+    "package:win": "npm run icons && npm run build && electron-builder --win --x64 --publish never",
+    "package:dir": "npm run icons && npm run build && electron-builder --dir --publish never"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^34.0.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "vitest": "^3.0.4"
+  },
+  "allowScripts": {
+    "electron@34.5.8": true,
+    "esbuild@0.25.12": true
+  }
+}

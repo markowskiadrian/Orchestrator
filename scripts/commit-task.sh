@@ -11,8 +11,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 cd "${repo_root}"
 
-if [[ -d "Tests" ]] && find Tests -name "*.swift" -print -quit | grep -q .; then
-  swift test
+if [[ -f "package.json" ]]; then
+  npm run typecheck
+  npm test
 fi
 
 git add -A

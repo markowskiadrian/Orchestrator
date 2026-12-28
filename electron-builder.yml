@@ -1,0 +1,40 @@
+appId: app.orchestrator.desktop
+productName: Orchestrator
+copyright: Copyright © 2026 Adrian Markowski
+directories:
+  output: release
+  buildResources: build-assets
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asar: true
+mac:
+  category: public.app-category.developer-tools
+  icon: build-assets/icon.icns
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: dir
+      arch:
+        - arm64
+  identity: null
+win:
+  icon: build-assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Orchestrator-Setup-${version}.${ext}
+portable:
+  artifactName: Orchestrator-Portable-${version}.${ext}
+dmg:
+  artifactName: Orchestrator-${version}-${arch}.${ext}

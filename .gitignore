@@ -1,14 +1,20 @@
-# Swift / SPM / Xcode
-.build/
-.swiftpm/
-build/
-DerivedData/
-*.app
-*.dSYM.zip
-*.dSYM
+# Node / Vite / Electron
+node_modules/
+dist/
+dist-electron/
+release/
+out/
+.vite/
+*.dmg
+*.exe
+*.zip
+*.blockmap
+*.AppImage
+npm-debug.log*
 
-# macOS
+# macOS / Windows
 .DS_Store
+Thumbs.db
 
 # Local credentials & secrets
 auth.json
@@ -24,6 +30,7 @@ AGENTS.md
 CLAUDE.md
 GEMINI.md
 .agent/
+.agents/
 .claude/
 .cursor/
 .codex/

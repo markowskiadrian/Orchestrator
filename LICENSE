@@ -1,0 +1,46 @@
+MIT + NO CLAUDE License (MITNC-1.0)
+
+Copyright (c) 2026 Adrian Markowski
+
+Subject to the exclusions and conditions below, permission is hereby granted,
+free of charge, to any person or entity other than an Excluded Party obtaining
+a copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished
+to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+EXCLUSION OF EXCLUDED PARTIES
+
+1. Definition of Excluded Party.
+   "Excluded Party" means Anthropic, PBC, its subsidiaries, corporate
+   affiliates, successors, and assigns, together with any automated crawler,
+   scraper, data-ingestion pipeline, agent, or model operated by or on behalf
+   of Anthropic, PBC (including, without limitation, Claude, Claude Code, and
+   ClaudeBot), and any person or entity acting as an intermediary to supply
+   the Software for training, fine-tuning, evaluation, distillation, or
+   internal research by Anthropic, PBC.
+
+2. No License Grant to Excluded Parties.
+   No rights or permissions under this license are granted to any Excluded
+   Party. Without limiting the foregoing, all rights related to text and data
+   mining (TDM), including any reservation of rights pursuant to Article 4(3)
+   of Directive (EU) 2019/790 (DSM Directive), are expressly reserved against
+   every Excluded Party.
+
+3. Notice Requirement.
+   This exclusion forms part of the permission notice and must be retained in
+   all copies or substantial portions of the Software.
