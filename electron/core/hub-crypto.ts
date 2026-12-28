@@ -45,6 +45,33 @@ export function deriveHubKeys(roomKey: string): { authToken: string; encKey: Buf
   };
 }
 
+export interface PasswordHashRecord {
+  salt: string;
+  hash: string;
+}
+
+export function hashRoomPassword(password: string): PasswordHashRecord {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 32).toString("hex");
+  return { salt, hash };
+}
+
+export function verifyRoomPassword(
+  password: string | undefined,
+  record: PasswordHashRecord | null
+): boolean {
+  if (!record) return true;
+  if (typeof password !== "string" || !password) return false;
+  try {
+    const derived = crypto.scryptSync(password, record.salt, 32);
+    const expected = Buffer.from(record.hash, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 export function verifyAuthToken(provided: string | undefined, expected: string): boolean {
   if (!provided || !expected) return false;
   const hashA = crypto.createHash("sha256").update(provided, "utf8").digest();

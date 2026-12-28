@@ -3,6 +3,35 @@ export type HubConnectionStatus = "disconnected" | "starting" | "connected" | "r
 export type HubMessageKind = "chat" | "started" | "done" | "blocked" | "handoff" | "status";
 export type HubAgentSource = "human" | "codex" | "antigravity" | "claude" | "cursor" | "chatgpt" | "custom";
 export type HubAgentTarget = "codex" | "antigravity" | "claude";
+export type HubTaskStatus = "pending" | "approved" | "running" | "completed" | "rejected" | "failed";
+export type HubTaskTargetAgent = "codex" | "claude" | "antigravity";
+
+export const VALID_TASK_AGENTS: readonly HubTaskTargetAgent[] = ["codex", "claude", "antigravity"];
+export const HUB_MAX_TASKS = 100;
+
+export interface HubTaskRequest {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  fromPeerId: string;
+  fromPeerName: string;
+  toPeerId: string;
+  toPeerName: string;
+  targetAgent: HubTaskTargetAgent;
+  prompt: string;
+  branch?: string;
+  status: HubTaskStatus;
+  autoApproved?: boolean;
+  outputSummary?: string;
+  errorMessage?: string;
+}
+
+export interface HubTaskInput {
+  toPeerId: string;
+  targetAgent: HubTaskTargetAgent;
+  prompt: string;
+  branch?: string;
+}
 
 export interface HubMessage {
   id: string;
@@ -37,6 +66,7 @@ export interface HubPeer {
   platform: string;
   role: "host" | "client";
   agents: string[];
+  availableClis?: HubTaskTargetAgent[];
   lastBranch: string | null;
   lastStatus: string | null;
   lastSeenAt: string;
@@ -72,10 +102,15 @@ export interface HubState {
   selectedIp: string | null;
   roomKey: string | null;
   inviteCode: string | null;
+  hasPassword: boolean;
   bridgePort: number | null;
   mcpScriptPath: string;
   peers: HubPeer[];
   messages: HubMessage[];
+  tasks: HubTaskRequest[];
+  trustedAutoApprovePeerIds: string[];
+  availableClis: HubTaskTargetAgent[];
+  workspaceDir: string;
   discoveredRooms: HubDiscoveredRoom[];
   integrations: HubIntegrationStatus[];
   errorMessage: string | null;
@@ -127,10 +162,15 @@ export function createEmptyHubState(peerId: string, peerName: string, mcpScriptP
     selectedIp: null,
     roomKey: null,
     inviteCode: null,
+    hasPassword: false,
     bridgePort: null,
     mcpScriptPath,
     peers: [],
     messages: [],
+    tasks: [],
+    trustedAutoApprovePeerIds: [],
+    availableClis: [],
+    workspaceDir: "",
     discoveredRooms: [],
     integrations: [],
     errorMessage: null

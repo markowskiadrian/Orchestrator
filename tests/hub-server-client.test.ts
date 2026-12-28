@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HubClient } from "../electron/core/hub-client";
 import { generateRoomKey } from "../electron/core/hub-crypto";
 import { HubServer } from "../electron/core/hub-server";
-import type { HubMessage } from "../electron/core/hub-types";
+import type { HubMessage, HubTaskRequest } from "../electron/core/hub-types";
 
 const servers: HubServer[] = [];
 const clients: HubClient[] = [];
@@ -124,5 +124,132 @@ describe("HubServer & HubClient", () => {
     });
     await expect(wrongClient.connect()).rejects.toThrow();
     await wrongClient.disconnect();
+  });
+
+  it("enforces optional room password and lets host remove it", async () => {
+    const key = generateRoomKey();
+    const server = new HubServer({
+      roomName: "Protected Room",
+      roomKey: key,
+      password: "secret-password",
+      host: "127.0.0.1",
+      port: 0
+    });
+    servers.push(server);
+    const port = await server.start();
+
+    const noPw = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      peerId: "p1",
+      peerName: "Ala",
+      platform: "darwin"
+    });
+    await expect(noPw.connect()).rejects.toMatchObject({
+      code: "PASSWORD_REQUIRED"
+    });
+    await noPw.disconnect();
+
+    const badPw = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      password: "wrong",
+      peerId: "p2",
+      peerName: "Ala",
+      platform: "darwin"
+    });
+    await expect(badPw.connect()).rejects.toMatchObject({
+      code: "INVALID_PASSWORD"
+    });
+    await badPw.disconnect();
+
+    const goodPw = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      password: "secret-password",
+      peerId: "p3",
+      peerName: "Ala",
+      platform: "darwin"
+    });
+    clients.push(goodPw);
+    const joined = await goodPw.connect();
+    expect(joined.hasPassword).toBe(true);
+
+    server.setPassword(null);
+    const openClient = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      peerId: "p4",
+      peerName: "Ola",
+      platform: "win32"
+    });
+    clients.push(openClient);
+    const joinedOpen = await openClient.connect();
+    expect(joinedOpen.hasPassword).toBe(false);
+  });
+
+  it("delivers delegated tasks via SSE and prevents non-target peers from updating status", async () => {
+    const key = generateRoomKey();
+    const server = new HubServer({
+      roomName: "Task Room",
+      roomKey: key,
+      host: "127.0.0.1",
+      port: 0
+    });
+    servers.push(server);
+    const port = await server.start();
+
+    server.registerLocalPeer({ peerId: "host-1", name: "Adrian", platform: "darwin", availableClis: ["codex"] });
+
+    let resolveTask!: (t: HubTaskRequest) => void;
+    const taskPromise = new Promise<HubTaskRequest>((resolve) => {
+      resolveTask = resolve;
+    });
+
+    const peer = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      peerId: "peer-1",
+      peerName: "Kuba",
+      platform: "win32",
+      availableClis: ["antigravity"],
+      onTask: (task) => resolveTask(task)
+    });
+    clients.push(peer);
+    await peer.connect();
+    await new Promise((r) => setTimeout(r, 60));
+
+    const created = server.createLocalTask(
+      { peerId: "host-1", name: "Adrian", platform: "darwin" },
+      { toPeerId: "peer-1", targetAgent: "antigravity", prompt: "Fix header spacing", branch: "feat/ui" }
+    );
+    expect(created.status).toBe("pending");
+
+    const received = await Promise.race([
+      taskPromise,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("task SSE timeout")), 2_000))
+    ]);
+    expect(received.id).toBe(created.id);
+    expect(received.prompt).toBe("Fix header spacing");
+
+    // Host (requester) must NOT be allowed to self-approve a task meant for peer-1.
+    expect(() => server.updateLocalTaskStatus("host-1", created.id, { status: "running" })).toThrow();
+
+    // Also verify HTTP enforcement when another client tries to update status.
+    const bystander = new HubClient({
+      hostUrl: `http://127.0.0.1:${port}`,
+      roomKey: key,
+      peerId: "peer-2",
+      peerName: "Ewa",
+      platform: "linux"
+    });
+    clients.push(bystander);
+    await bystander.connect();
+    await expect(bystander.updateTaskStatus(created.id, { status: "running" })).rejects.toMatchObject({
+      statusCode: 403
+    });
+
+    const done = await peer.updateTaskStatus(created.id, { status: "completed", outputSummary: "Spacing fixed." });
+    expect(done.status).toBe("completed");
   });
 });

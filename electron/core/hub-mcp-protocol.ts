@@ -1,4 +1,4 @@
-import type { HubMessage, HubPeer } from "./hub-types";
+import type { HubMessage, HubPeer, HubTaskRequest } from "./hub-types";
 
 export interface BridgeApiClient {
   getStatus: () => Promise<{
@@ -27,6 +27,13 @@ export interface BridgeApiClient {
     channel?: string;
   }) => Promise<{ ok: boolean; message?: HubMessage; error?: string }>;
   getPeers: () => Promise<{ connected: boolean; peers: HubPeer[] }>;
+  getTasks?: () => Promise<{ connected: boolean; tasks: HubTaskRequest[] }>;
+  createTask?: (input: {
+    toPeer: string;
+    targetAgent: string;
+    prompt: string;
+    branch?: string;
+  }) => Promise<{ ok: boolean; task?: HubTaskRequest; error?: string }>;
 }
 
 export interface GitContext {
@@ -122,6 +129,32 @@ export const MCP_TOOLS = [
           description: "Files you expect to modify."
         }
       }
+    }
+  },
+  {
+    name: "hub_delegate_task",
+    description: "Send a task request to a teammate's coding agent (codex, claude, or antigravity). The teammate must explicitly approve it on their machine before anything runs unless they enabled session auto-approve.",
+    inputSchema: {
+      type: "object",
+      required: ["peer_name", "agent", "prompt"],
+      properties: {
+        peer_name: { type: "string", description: "Display name of the connected teammate." },
+        agent: {
+          type: "string",
+          enum: ["codex", "claude", "antigravity"],
+          description: "Target CLI agent on the teammate's machine."
+        },
+        prompt: { type: "string", description: "Task instructions to send." },
+        branch: { type: "string", description: "Optional git branch hint." }
+      }
+    }
+  },
+  {
+    name: "hub_list_tasks",
+    description: "List recent delegated task requests and their status (pending, running, completed, rejected, failed).",
+    inputSchema: {
+      type: "object",
+      properties: {}
     }
   }
 ];
@@ -353,6 +386,52 @@ export async function handleMcpRequest(
           parts.push("No overlapping teammate branch/file updates found.");
         }
         return { jsonrpc: "2.0", id, result: toolText(parts.join("\n")) };
+      }
+
+      if (toolName === "hub_delegate_task") {
+        if (!client.createTask) {
+          return { jsonrpc: "2.0", id, result: toolText("Task delegation is not available.", true) };
+        }
+        const peerName = typeof args.peer_name === "string" ? args.peer_name.trim() : "";
+        const agent = typeof args.agent === "string" ? args.agent.trim() : "";
+        const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
+        if (!peerName || !agent || !prompt) {
+          return { jsonrpc: "2.0", id, result: toolText("peer_name, agent, and prompt are required.", true) };
+        }
+        const git = detectGit();
+        const res = await client.createTask({
+          toPeer: peerName,
+          targetAgent: agent,
+          prompt,
+          branch: typeof args.branch === "string" ? args.branch : git.branch
+        });
+        if (!res.ok) {
+          return { jsonrpc: "2.0", id, result: toolText(res.error ?? "Failed to delegate task.", true) };
+        }
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: toolText(
+            `Task sent to ${res.task?.toPeerName ?? peerName} (${agent}) with status "${res.task?.status ?? "pending"}". It will run after the teammate approves it on their machine.`
+          )
+        };
+      }
+
+      if (toolName === "hub_list_tasks") {
+        if (!client.getTasks) {
+          return { jsonrpc: "2.0", id, result: toolText("No task list available.", true) };
+        }
+        const data = await client.getTasks();
+        if (!data.connected) {
+          return { jsonrpc: "2.0", id, result: toolText("Not connected to an Agent Hub room.", true) };
+        }
+        if (data.tasks.length === 0) {
+          return { jsonrpc: "2.0", id, result: toolText("No delegated tasks yet.") };
+        }
+        const lines = data.tasks.slice(-15).map((t) =>
+          `- [${t.status}] ${t.fromPeerName} -> ${t.toPeerName} (${t.targetAgent}): ${t.prompt.slice(0, 120)}`
+        );
+        return { jsonrpc: "2.0", id, result: toolText(lines.join("\n")) };
       }
 
       return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } };

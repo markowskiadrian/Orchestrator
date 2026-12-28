@@ -19,7 +19,7 @@ async function main(): Promise<void> {
         "Orchestrator Agent Hub headless relay",
         "",
         "Usage:",
-        "  node dist-electron/hub-relay.cjs [--port 47821] [--host 0.0.0.0] [--name \"Hackathon\"] [--key XXXX-XXXX-XXXX-XXXX] [--no-discovery]"
+        "  node dist-electron/hub-relay.cjs [--port 47821] [--host 0.0.0.0] [--name \"Hackathon\"] [--key XXXX-XXXX-XXXX-XXXX] [--password <pw>] [--no-discovery]"
       ].join("\n") + "\n"
     );
     return;
@@ -31,11 +31,13 @@ async function main(): Promise<void> {
   const roomName = parseFlag(args, "--name") ?? "Orchestrator Relay";
   const rawKey = parseFlag(args, "--key");
   const roomKey = rawKey ? normalizeRoomKey(rawKey) : generateRoomKey();
+  const password = parseFlag(args, "--password") ?? null;
   const disableDiscovery = args.includes("--no-discovery");
 
   const server = new HubServer({
     roomName,
     roomKey,
+    password,
     host,
     port,
     allowFallbackPort: false

@@ -147,7 +147,8 @@ export function normalizeSettings(raw: (Omit<Partial<AppSettings>, "sortMode"> &
       typeof raw.hubPort === "number" && Number.isFinite(raw.hubPort) && raw.hubPort >= 1024 && raw.hubPort <= 65535
         ? Math.round(raw.hubPort)
         : 47821,
-    hubNotifications: typeof raw.hubNotifications === "boolean" ? raw.hubNotifications : true
+    hubNotifications: typeof raw.hubNotifications === "boolean" ? raw.hubNotifications : true,
+    hubTaskWorkspaceDir: typeof raw.hubTaskWorkspaceDir === "string" ? raw.hubTaskWorkspaceDir : ""
   };
 }
 

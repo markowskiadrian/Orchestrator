@@ -25,8 +25,12 @@ export function Sidebar({ currentView, collapsed, state, hubUnreadCount = 0, onS
   const t = getStrings(state.settings.language);
   const isMac = state.diagnostics.platform === "darwin";
 
-  const hubDot =
-    state.hub.status === "connected"
+  const hasPendingTask = state.hub.tasks.some(
+    (task) => task.toPeerId === state.hub.peerId && task.status === "pending"
+  );
+  const hubDot = hasPendingTask
+    ? "reconnecting"
+    : state.hub.status === "connected"
       ? "connected"
       : state.hub.status === "reconnecting" || state.hub.status === "starting"
         ? "reconnecting"

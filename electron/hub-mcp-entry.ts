@@ -112,7 +112,9 @@ function createBridgeClient(): BridgeApiClient {
       const qs = params.toString();
       return bridgeRequest("GET", `/bridge/messages${qs ? `?${qs}` : ""}`);
     },
-    postMessage: (input) => bridgeRequest("POST", "/bridge/messages", input)
+    postMessage: (input) => bridgeRequest("POST", "/bridge/messages", input),
+    getTasks: () => bridgeRequest("GET", "/bridge/tasks"),
+    createTask: (input) => bridgeRequest("POST", "/bridge/tasks", input)
   };
 }
 

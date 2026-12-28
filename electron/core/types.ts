@@ -2,7 +2,9 @@ import type {
   HubAgentSource,
   HubAgentTarget,
   HubMessageKind,
-  HubState
+  HubState,
+  HubTaskInput,
+  HubTaskRequest
 } from "./hub-types";
 
 export * from "./hub-types";
@@ -193,6 +195,7 @@ export interface AppSettings {
   hubDisplayName: string;
   hubPort: number;
   hubNotifications: boolean;
+  hubTaskWorkspaceDir: string;
 }
 
 export interface DiagnosticsInfo {
@@ -292,8 +295,16 @@ export interface OrchestratorAPI {
   downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  hubStartHost: (opts: { roomName: string; port?: number }) => Promise<{ ok: boolean; error?: string }>;
-  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubStartHost: (opts: { roomName: string; port?: number; password?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string; password?: string }) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  hubSetPassword: (password: string | null) => Promise<{ ok: boolean; error?: string }>;
+  hubCreateTask: (input: HubTaskInput) => Promise<{ ok: boolean; task?: HubTaskRequest; error?: string }>;
+  hubApproveTask: (opts: { taskId: string; workingDir?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubRejectTask: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
+  hubCancelTask: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
+  hubPickWorkspaceDir: () => Promise<string | null>;
+  hubSetPeerAutoApprove: (opts: { peerId: string; enabled: boolean; confirmationPhrase?: string }) => Promise<{ ok: boolean; error?: string }>;
+  hubRevokeAllAutoApprove: () => Promise<void>;
   hubDisconnect: () => Promise<void>;
   hubSendMessage: (input: {
     text: string;
@@ -340,5 +351,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   antigravityClaudePctPerFiveHour: 50,
   hubDisplayName: "",
   hubPort: 47821,
-  hubNotifications: true
+  hubNotifications: true,
+  hubTaskWorkspaceDir: ""
 };

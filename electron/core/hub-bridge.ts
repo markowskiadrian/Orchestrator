@@ -3,7 +3,16 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { verifyAuthToken } from "./hub-crypto";
-import { HUB_DEFAULT_BRIDGE_PORT, type HubConnectionStatus, type HubMessage, type HubMessageInput, type HubMode, type HubPeer } from "./hub-types";
+import {
+  HUB_DEFAULT_BRIDGE_PORT,
+  type HubConnectionStatus,
+  type HubMessage,
+  type HubMessageInput,
+  type HubMode,
+  type HubPeer,
+  type HubTaskInput,
+  type HubTaskRequest
+} from "./hub-types";
 import { writeFileSecureAtomic } from "./vault";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -33,6 +42,8 @@ export interface HubBridgeHandlers {
   }) => HubMessage[];
   postMessage: (input: HubMessageInput) => Promise<{ ok: boolean; message?: HubMessage; error?: string }>;
   getPeers: () => HubPeer[];
+  getTasks?: () => HubTaskRequest[];
+  createTask?: (input: HubTaskInput) => Promise<{ ok: boolean; task?: HubTaskRequest; error?: string }>;
 }
 
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
@@ -222,6 +233,48 @@ export class HubBridge {
           return;
         }
         writeJson(res, 200, { ok: true, message: result.message });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/bridge/tasks") {
+        const status = this.handlers.getStatus();
+        writeJson(res, 200, { connected: status.connected, tasks: this.handlers.getTasks?.() ?? [] });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/bridge/tasks") {
+        if (!this.handlers.createTask) {
+          writeJson(res, 501, { error: "Task delegation is not enabled." });
+          return;
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown>;
+        const targetRaw = typeof body.toPeer === "string" ? body.toPeer.trim() : "";
+        const toPeerIdRaw = typeof body.toPeerId === "string" ? body.toPeerId.trim() : "";
+        const peers = this.handlers.getPeers();
+        const matched = toPeerIdRaw
+          ? peers.find((p) => p.peerId === toPeerIdRaw)
+          : peers.find((p) => p.name.toLowerCase() === targetRaw.toLowerCase());
+        if (!matched) {
+          writeJson(res, 404, { error: `Teammate "${toPeerIdRaw || targetRaw}" is not online.` });
+          return;
+        }
+        const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+        const targetAgent = typeof body.targetAgent === "string" ? body.targetAgent : "codex";
+        if (!prompt) {
+          writeJson(res, 400, { error: "Task prompt is required." });
+          return;
+        }
+        const result = await this.handlers.createTask({
+          toPeerId: matched.peerId,
+          targetAgent: targetAgent as HubTaskInput["targetAgent"],
+          prompt,
+          branch: typeof body.branch === "string" ? body.branch : undefined
+        });
+        if (!result.ok) {
+          writeJson(res, 409, { error: result.error ?? "Failed to create task request." });
+          return;
+        }
+        writeJson(res, 200, { ok: true, task: result.task });
         return;
       }
 

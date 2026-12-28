@@ -5,6 +5,7 @@ import type {
   HubAgentSource,
   HubAgentTarget,
   HubMessageKind,
+  HubTaskInput,
   OrchestratorAPI,
   OrchestratorState,
   PlaceholderInput,
@@ -62,8 +63,17 @@ const api: OrchestratorAPI = {
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("settings:update", patch),
-  hubStartHost: (opts: { roomName: string; port?: number }) => ipcRenderer.invoke("hub:start-host", opts),
-  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string }) => ipcRenderer.invoke("hub:join-room", opts),
+  hubStartHost: (opts: { roomName: string; port?: number; password?: string }) => ipcRenderer.invoke("hub:start-host", opts),
+  hubJoinRoom: (opts: { inviteOrUrl: string; roomKey?: string; password?: string }) => ipcRenderer.invoke("hub:join-room", opts),
+  hubSetPassword: (password: string | null) => ipcRenderer.invoke("hub:set-password", password),
+  hubCreateTask: (input: HubTaskInput) => ipcRenderer.invoke("hub:create-task", input),
+  hubApproveTask: (opts: { taskId: string; workingDir?: string }) => ipcRenderer.invoke("hub:approve-task", opts),
+  hubRejectTask: (taskId: string) => ipcRenderer.invoke("hub:reject-task", taskId),
+  hubCancelTask: (taskId: string) => ipcRenderer.invoke("hub:cancel-task", taskId),
+  hubPickWorkspaceDir: () => ipcRenderer.invoke("hub:pick-workspace-dir"),
+  hubSetPeerAutoApprove: (opts: { peerId: string; enabled: boolean; confirmationPhrase?: string }) =>
+    ipcRenderer.invoke("hub:set-peer-auto-approve", opts),
+  hubRevokeAllAutoApprove: () => ipcRenderer.invoke("hub:revoke-all-auto-approve"),
   hubDisconnect: () => ipcRenderer.invoke("hub:disconnect"),
   hubSendMessage: (input: {
     text: string;

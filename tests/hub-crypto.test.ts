@@ -5,9 +5,11 @@ import {
   encryptEnvelope,
   formatInviteCode,
   generateRoomKey,
+  hashRoomPassword,
   normalizeRoomKey,
   parseInviteCode,
-  verifyAuthToken
+  verifyAuthToken,
+  verifyRoomPassword
 } from "../electron/core/hub-crypto";
 
 describe("hub-crypto", () => {
@@ -67,5 +69,16 @@ describe("hub-crypto", () => {
 
     expect(() => parseInviteCode("ftp://10.0.0.5:21", key)).toThrow();
     expect(() => parseInviteCode("orch://10.0.0.5:47821")).toThrow();
+  });
+
+  it("hashes and verifies optional room passwords with salted scrypt", () => {
+    const rec = hashRoomPassword("tajne-haslo-123");
+    expect(rec.salt).toHaveLength(32);
+    expect(rec.hash).toHaveLength(64);
+    expect(verifyRoomPassword("tajne-haslo-123", rec)).toBe(true);
+    expect(verifyRoomPassword("zle-haslo", rec)).toBe(false);
+    expect(verifyRoomPassword("", rec)).toBe(false);
+    expect(verifyRoomPassword(undefined, rec)).toBe(false);
+    expect(verifyRoomPassword(undefined, null)).toBe(true);
   });
 });

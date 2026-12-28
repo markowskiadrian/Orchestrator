@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HubBridge } from "./hub-bridge";
-import { HubClient } from "./hub-client";
+import { HubClient, HubClientError } from "./hub-client";
 import { formatInviteCode, generateRoomKey, parseInviteCode } from "./hub-crypto";
 import { HubDiscovery } from "./hub-discovery";
 import {
@@ -17,6 +17,7 @@ import {
 } from "./hub-integrations";
 import { detectLanIpv4Addresses } from "./hub-network";
 import { HubServer } from "./hub-server";
+import { detectAvailableTaskClis, runDelegatedTask } from "./hub-task-runner";
 import {
   createEmptyHubState,
   HUB_DEFAULT_PORT,
@@ -29,15 +30,22 @@ import {
   type HubMessageInput,
   type HubMode,
   type HubPeer,
-  type HubState
+  type HubState,
+  type HubTaskInput,
+  type HubTaskRequest,
+  type HubTaskTargetAgent
 } from "./hub-types";
 import { writeFileSecureAtomic } from "./vault";
+
+const AUTO_APPROVE_PHRASES = new Set(["ALLOW", "ZEZWALAM"]);
 
 export interface HubManagerOptions {
   mcpBundleSourcePath: string;
   getPeerName: () => string;
+  getWorkspaceDir?: () => string;
   onStateChange: () => void;
   onIncomingNotification?: (message: HubMessage) => void;
+  onTaskNotification?: (task: HubTaskRequest) => void;
   vaultPath?: string;
 }
 
@@ -52,8 +60,15 @@ export class HubManager {
   private localIps: string[] = [];
   private selectedIp: string | null = null;
   private roomKey: string | null = null;
+  private hasPassword = false;
   private peers: HubPeer[] = [];
   private messages: HubMessage[] = [];
+  private tasks: HubTaskRequest[] = [];
+  // Session-only auto-approve list: always empty by default and wiped on disconnect.
+  private trustedAutoApprovePeerIds = new Set<string>();
+  private availableClis: HubTaskTargetAgent[] = [];
+  private runningTaskControllers = new Map<string, AbortController>();
+  private handledTaskIds = new Set<string>();
   private discoveredRooms: HubDiscoveredRoom[] = [];
   private integrations: HubIntegrationStatus[] = [];
   private errorMessage: string | null = null;
@@ -86,6 +101,7 @@ export class HubManager {
     }
 
     this.integrations = getIntegrationStatuses();
+    this.availableClis = detectAvailableTaskClis();
     this.startBridge();
     await this.bridge?.start();
     this.discovery.startScanning((rooms) => {
@@ -110,7 +126,9 @@ export class HubManager {
         const res = await this.sendMessage(input);
         return res;
       },
-      getPeers: () => [...this.peers]
+      getPeers: () => [...this.peers],
+      getTasks: () => [...this.tasks],
+      createTask: async (input) => this.createTask(input)
     });
   }
 
@@ -166,6 +184,8 @@ export class HubManager {
         listenPort: this.listenPort,
         localIps: [...this.localIps],
         selectedIp: this.selectedIp,
+        availableClis: [...this.availableClis],
+        workspaceDir: this.options.getWorkspaceDir?.() ?? "",
         bridgePort: this.bridge?.getPort() ?? null,
         discoveredRooms: [...this.discoveredRooms],
         integrations: [...this.integrations],
@@ -185,24 +205,31 @@ export class HubManager {
       selectedIp: this.selectedIp,
       roomKey: this.roomKey,
       inviteCode: this.buildInviteCode(),
+      hasPassword: this.hasPassword,
       bridgePort: this.bridge?.getPort() ?? null,
       mcpScriptPath: this.mcpScriptPath,
       peers: [...this.peers],
       messages: [...this.messages],
+      tasks: [...this.tasks],
+      trustedAutoApprovePeerIds: [...this.trustedAutoApprovePeerIds],
+      availableClis: [...this.availableClis],
+      workspaceDir: this.options.getWorkspaceDir?.() ?? "",
       discoveredRooms: [...this.discoveredRooms],
       integrations: [...this.integrations],
       errorMessage: this.errorMessage
     };
   }
 
-  async startHost(opts: { roomName: string; port?: number }): Promise<{ ok: boolean; error?: string }> {
+  async startHost(opts: { roomName: string; port?: number; password?: string }): Promise<{ ok: boolean; error?: string }> {
     await this.disconnect();
     this.localIps = detectLanIpv4Addresses();
     this.selectedIp = this.selectedIp && this.localIps.includes(this.selectedIp)
       ? this.selectedIp
       : this.localIps[0] ?? null;
+    this.availableClis = detectAvailableTaskClis();
 
     const cleanName = opts.roomName.trim() || `${this.options.getPeerName()} Hub`;
+    const cleanPassword = opts.password?.trim() || "";
     const requestedPort =
       typeof opts.port === "number" && opts.port >= 1024 && opts.port <= 65535
         ? Math.round(opts.port)
@@ -214,12 +241,14 @@ export class HubManager {
     this.status = "starting";
     this.roomName = cleanName;
     this.roomKey = key;
+    this.hasPassword = Boolean(cleanPassword);
     this.errorMessage = null;
     this.options.onStateChange();
 
     const server = new HubServer({
       roomName: cleanName,
       roomKey: key,
+      password: cleanPassword || null,
       port: requestedPort,
       allowFallbackPort: true,
       initialMessages,
@@ -232,7 +261,12 @@ export class HubManager {
         this.peers = peers;
         this.options.onStateChange();
       },
-      onIncomingMessage: (message) => this.maybeNotify(message)
+      onTasksChange: (tasks) => {
+        this.tasks = tasks;
+        this.options.onStateChange();
+      },
+      onIncomingMessage: (message) => this.maybeNotify(message),
+      onTaskEvent: (task) => this.handleIncomingTaskEvent(task)
     });
 
     try {
@@ -241,11 +275,13 @@ export class HubManager {
       this.listenPort = boundPort;
       this.hostUrl = null;
       this.messages = server.getMessages();
+      this.tasks = server.getTasks();
       server.registerLocalPeer({
         peerId: this.peerId,
         name: this.options.getPeerName(),
         platform: process.platform,
-        agents: this.getInstalledAgentNames()
+        agents: this.getInstalledAgentNames(),
+        availableClis: this.availableClis
       });
       this.peers = server.getPeers();
       this.status = "connected";
@@ -262,13 +298,14 @@ export class HubManager {
       this.mode = "off";
       this.status = "error";
       this.roomKey = null;
+      this.hasPassword = false;
       this.errorMessage = message;
       this.options.onStateChange();
       return { ok: false, error: message };
     }
   }
 
-  async joinRoom(opts: { inviteOrUrl: string; roomKey?: string }): Promise<{ ok: boolean; error?: string }> {
+  async joinRoom(opts: { inviteOrUrl: string; roomKey?: string; password?: string }): Promise<{ ok: boolean; error?: string; code?: string }> {
     let parsed: { hostUrl: string; roomKey: string };
     try {
       parsed = parseInviteCode(opts.inviteOrUrl, opts.roomKey);
@@ -280,6 +317,7 @@ export class HubManager {
     }
 
     await this.disconnect();
+    this.availableClis = detectAvailableTaskClis();
     this.mode = "client";
     this.status = "starting";
     this.hostUrl = parsed.hostUrl;
@@ -290,10 +328,12 @@ export class HubManager {
     const client = new HubClient({
       hostUrl: parsed.hostUrl,
       roomKey: parsed.roomKey,
+      password: opts.password?.trim() || undefined,
       peerId: this.peerId,
       peerName: this.options.getPeerName(),
       platform: process.platform,
       agents: this.getInstalledAgentNames(),
+      availableClis: this.availableClis,
       onStatusChange: (status, err) => {
         this.status = status;
         this.errorMessage = err ?? null;
@@ -301,8 +341,10 @@ export class HubManager {
       },
       onSync: (data) => {
         this.roomName = data.roomName;
+        this.hasPassword = Boolean(data.hasPassword);
         this.peers = data.peers;
         this.messages = data.messages;
+        if (data.tasks) this.tasks = data.tasks;
         this.options.onStateChange();
       },
       onMessage: (message, peers) => {
@@ -315,6 +357,15 @@ export class HubManager {
       },
       onPeers: (peers) => {
         this.peers = peers;
+        this.options.onStateChange();
+      },
+      onTask: (task, tasks) => {
+        this.tasks = tasks;
+        this.handleIncomingTaskEvent(task);
+        this.options.onStateChange();
+      },
+      onMeta: (meta) => {
+        this.hasPassword = Boolean(meta.hasPassword);
         this.options.onStateChange();
       },
       onCleared: () => {
@@ -330,18 +381,27 @@ export class HubManager {
     } catch (err) {
       await client.disconnect();
       const message = err instanceof Error ? err.message : String(err);
+      const code = err instanceof HubClientError ? err.code : undefined;
       this.mode = "off";
       this.status = "error";
       this.hostUrl = null;
       this.roomKey = null;
+      this.hasPassword = false;
       this.errorMessage = message;
       this.options.onStateChange();
-      return { ok: false, error: message };
+      return { ok: false, error: message, code };
     }
   }
 
   async disconnect(): Promise<void> {
     this.discovery.stopAnnouncing();
+    for (const controller of this.runningTaskControllers.values()) {
+      controller.abort();
+    }
+    this.runningTaskControllers.clear();
+    this.trustedAutoApprovePeerIds.clear();
+    this.handledTaskIds.clear();
+
     if (this.client) {
       const c = this.client;
       this.client = null;
@@ -357,10 +417,207 @@ export class HubManager {
     this.roomName = "";
     this.hostUrl = null;
     this.roomKey = null;
+    this.hasPassword = false;
     this.peers = [];
     this.messages = [];
+    this.tasks = [];
     this.errorMessage = null;
     this.options.onStateChange();
+  }
+
+  setPassword(password: string | null): { ok: boolean; error?: string } {
+    if (this.mode !== "host" || !this.server) {
+      return { ok: false, error: "Only the room host can change the room password." };
+    }
+    this.server.setPassword(password);
+    this.hasPassword = this.server.hasPassword();
+    this.options.onStateChange();
+    return { ok: true };
+  }
+
+  async createTask(input: HubTaskInput): Promise<{ ok: boolean; task?: HubTaskRequest; error?: string }> {
+    const prompt = input.prompt.trim();
+    if (!prompt) {
+      return { ok: false, error: "Task prompt is required." };
+    }
+    if (this.mode === "host" && this.server) {
+      try {
+        const task = this.server.createLocalTask(
+          {
+            peerId: this.peerId,
+            name: this.options.getPeerName(),
+            platform: process.platform
+          },
+          { ...input, prompt }
+        );
+        return { ok: true, task };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    if (this.mode === "client" && this.client) {
+      try {
+        const task = await this.client.createTask({ ...input, prompt });
+        if (!this.tasks.some((t) => t.id === task.id)) {
+          this.tasks = [...this.tasks, task];
+          this.options.onStateChange();
+        }
+        return { ok: true, task };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    return { ok: false, error: "Not connected to an Agent Hub room." };
+  }
+
+  async approveTask(opts: { taskId: string; workingDir?: string; autoApproved?: boolean }): Promise<{ ok: boolean; error?: string }> {
+    const task = this.tasks.find((t) => t.id === opts.taskId);
+    if (!task) return { ok: false, error: "Task not found." };
+    if (task.toPeerId !== this.peerId) {
+      return { ok: false, error: "This task is not addressed to you." };
+    }
+    if (task.status !== "pending") {
+      return { ok: false, error: `Task is already ${task.status}.` };
+    }
+    const workspaceDir = (opts.workingDir ?? this.options.getWorkspaceDir?.() ?? "").trim();
+    if (!workspaceDir) {
+      return { ok: false, error: "Select a local workspace folder before running a delegated task." };
+    }
+    try {
+      if (!fs.statSync(workspaceDir).isDirectory()) {
+        return { ok: false, error: "Selected workspace path is not a directory." };
+      }
+    } catch {
+      return { ok: false, error: "Selected workspace folder does not exist." };
+    }
+
+    await this.updateTaskStatus(task.id, {
+      status: "running",
+      autoApproved: Boolean(opts.autoApproved)
+    });
+
+    const controller = new AbortController();
+    this.runningTaskControllers.set(task.id, controller);
+
+    void runDelegatedTask({
+      agent: task.targetAgent,
+      prompt: task.prompt,
+      workingDir: workspaceDir,
+      signal: controller.signal
+    }).then(async (result) => {
+      this.runningTaskControllers.delete(task.id);
+      if (result.ok) {
+        await this.updateTaskStatus(task.id, {
+          status: "completed",
+          autoApproved: Boolean(opts.autoApproved),
+          outputSummary: result.outputSummary
+        });
+      } else {
+        await this.updateTaskStatus(task.id, {
+          status: "failed",
+          autoApproved: Boolean(opts.autoApproved),
+          outputSummary: result.outputSummary,
+          errorMessage: result.errorMessage ?? "Task failed."
+        });
+      }
+    });
+
+    return { ok: true };
+  }
+
+  async rejectTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
+    const task = this.tasks.find((t) => t.id === taskId);
+    if (!task) return { ok: false, error: "Task not found." };
+    if (task.toPeerId !== this.peerId) {
+      return { ok: false, error: "This task is not addressed to you." };
+    }
+    if (task.status !== "pending") {
+      return { ok: false, error: `Task is already ${task.status}.` };
+    }
+    await this.updateTaskStatus(taskId, { status: "rejected" });
+    return { ok: true };
+  }
+
+  async cancelTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
+    const controller = this.runningTaskControllers.get(taskId);
+    if (!controller) return { ok: false, error: "Task is not running on this machine." };
+    controller.abort();
+    return { ok: true };
+  }
+
+  setPeerAutoApprove(opts: {
+    peerId: string;
+    enabled: boolean;
+    confirmationPhrase?: string;
+  }): { ok: boolean; error?: string } {
+    if (!opts.enabled) {
+      this.trustedAutoApprovePeerIds.delete(opts.peerId);
+      this.options.onStateChange();
+      return { ok: true };
+    }
+    const workspaceDir = (this.options.getWorkspaceDir?.() ?? "").trim();
+    if (!workspaceDir) {
+      return { ok: false, error: "Select a local workspace folder before enabling auto-approve." };
+    }
+    try {
+      if (!fs.statSync(workspaceDir).isDirectory()) {
+        return { ok: false, error: "Workspace path is not a valid directory." };
+      }
+    } catch {
+      return { ok: false, error: "Workspace folder does not exist." };
+    }
+    const phrase = (opts.confirmationPhrase ?? "").trim().toUpperCase();
+    if (!AUTO_APPROVE_PHRASES.has(phrase)) {
+      return { ok: false, error: "Type ALLOW or ZEZWALAM to confirm session auto-approve." };
+    }
+    if (opts.peerId === this.peerId) {
+      return { ok: false, error: "Cannot auto-approve yourself." };
+    }
+    this.trustedAutoApprovePeerIds.add(opts.peerId);
+    this.options.onStateChange();
+    return { ok: true };
+  }
+
+  revokeAllAutoApprove(): void {
+    this.trustedAutoApprovePeerIds.clear();
+    this.options.onStateChange();
+  }
+
+  private async updateTaskStatus(
+    taskId: string,
+    patch: { status: HubTaskRequest["status"]; autoApproved?: boolean; outputSummary?: string; errorMessage?: string }
+  ): Promise<void> {
+    if (this.mode === "host" && this.server) {
+      try {
+        this.server.updateLocalTaskStatus(this.peerId, taskId, patch);
+      } catch {
+        // Ignore stale updates after disconnect.
+      }
+      return;
+    }
+    if (this.mode === "client" && this.client) {
+      try {
+        await this.client.updateTaskStatus(taskId, patch);
+      } catch {
+        // Ignore transient network errors; reconnect sync restores state.
+      }
+    }
+  }
+
+  private handleIncomingTaskEvent(task: HubTaskRequest): void {
+    if (task.toPeerId !== this.peerId || task.status !== "pending") return;
+    if (this.handledTaskIds.has(task.id)) return;
+    this.handledTaskIds.add(task.id);
+
+    if (this.trustedAutoApprovePeerIds.has(task.fromPeerId)) {
+      const workspaceDir = (this.options.getWorkspaceDir?.() ?? "").trim();
+      if (workspaceDir && fs.existsSync(workspaceDir)) {
+        this.options.onTaskNotification?.({ ...task, autoApproved: true });
+        void this.approveTask({ taskId: task.id, workingDir: workspaceDir, autoApproved: true });
+        return;
+      }
+    }
+    this.options.onTaskNotification?.(task);
   }
 
   async sendMessage(input: HubMessageInput): Promise<{ ok: boolean; message?: HubMessage; error?: string }> {
@@ -423,12 +680,14 @@ export class HubManager {
 
   refreshIntegrations(): void {
     this.integrations = getIntegrationStatuses();
+    this.availableClis = detectAvailableTaskClis();
     if (this.mode === "host" && this.server) {
       this.server.registerLocalPeer({
         peerId: this.peerId,
         name: this.options.getPeerName(),
         platform: process.platform,
-        agents: this.getInstalledAgentNames()
+        agents: this.getInstalledAgentNames(),
+        availableClis: this.availableClis
       });
       this.peers = this.server.getPeers();
     }

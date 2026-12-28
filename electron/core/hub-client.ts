@@ -5,24 +5,50 @@ import type {
   HubConnectionStatus,
   HubMessage,
   HubMessageInput,
-  HubPeer
+  HubPeer,
+  HubTaskInput,
+  HubTaskRequest,
+  HubTaskStatus,
+  HubTaskTargetAgent
 } from "./hub-types";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 
+export class HubClientError extends Error {
+  code?: string;
+  statusCode?: number;
+
+  constructor(message: string, code?: string, statusCode?: number) {
+    super(message);
+    this.name = "HubClientError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
 export interface HubClientOptions {
   hostUrl: string;
   roomKey: string;
+  password?: string;
   peerId: string;
   peerName: string;
   platform: string;
   agents?: string[];
+  availableClis?: HubTaskTargetAgent[];
   onStatusChange?: (status: HubConnectionStatus, error?: string | null) => void;
-  onSync?: (data: { roomName: string; peers: HubPeer[]; messages: HubMessage[] }) => void;
+  onSync?: (data: {
+    roomName: string;
+    hasPassword?: boolean;
+    peers: HubPeer[];
+    messages: HubMessage[];
+    tasks?: HubTaskRequest[];
+  }) => void;
   onMessage?: (message: HubMessage, peers?: HubPeer[]) => void;
   onPeers?: (peers: HubPeer[]) => void;
+  onTask?: (task: HubTaskRequest, tasks: HubTaskRequest[]) => void;
+  onMeta?: (meta: { hasPassword: boolean }) => void;
   onCleared?: () => void;
 }
 
@@ -37,7 +63,9 @@ export class HubClient {
   private peerId: string;
   private peerName: string;
   private platform: string;
+  private password?: string;
   private agents: string[];
+  private availableClis: HubTaskTargetAgent[];
   private sseReq: http.ClientRequest | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -54,10 +82,18 @@ export class HubClient {
     this.peerId = options.peerId;
     this.peerName = options.peerName;
     this.platform = options.platform;
+    this.password = options.password;
     this.agents = options.agents ?? [];
+    this.availableClis = options.availableClis ?? [];
   }
 
-  async connect(): Promise<{ roomName: string; peers: HubPeer[]; messages: HubMessage[] }> {
+  async connect(): Promise<{
+    roomName: string;
+    hasPassword?: boolean;
+    peers: HubPeer[];
+    messages: HubMessage[];
+    tasks?: HubTaskRequest[];
+  }> {
     this.closed = false;
     this.options.onStatusChange?.("starting", null);
 
@@ -66,7 +102,9 @@ export class HubClient {
         peerId: this.peerId,
         name: this.peerName,
         platform: this.platform,
-        agents: this.agents
+        agents: this.agents,
+        availableClis: this.availableClis,
+        ...(this.password ? { password: this.password } : {})
       },
       this.encKey
     );
@@ -74,8 +112,10 @@ export class HubClient {
     const raw = await this.jsonRequest("POST", "/v1/join", envelope);
     const data = decryptEnvelope<{
       roomName: string;
+      hasPassword?: boolean;
       peers: HubPeer[];
       messages: HubMessage[];
+      tasks?: HubTaskRequest[];
     }>(raw, this.encKey);
 
     this.options.onSync?.(data);
@@ -83,6 +123,38 @@ export class HubClient {
     this.startHeartbeat();
     this.openEventStream();
     return data;
+  }
+
+  async createTask(input: HubTaskInput): Promise<HubTaskRequest> {
+    const envelope = encryptEnvelope(
+      {
+        fromPeerId: this.peerId,
+        fromPeerName: this.peerName,
+        platform: this.platform,
+        ...input
+      },
+      this.encKey
+    );
+    const raw = await this.jsonRequest("POST", "/v1/tasks", envelope);
+    const decrypted = decryptEnvelope<{ task: HubTaskRequest }>(raw, this.encKey);
+    return decrypted.task;
+  }
+
+  async updateTaskStatus(
+    taskId: string,
+    patch: { status: HubTaskStatus; autoApproved?: boolean; outputSummary?: string; errorMessage?: string }
+  ): Promise<HubTaskRequest> {
+    const envelope = encryptEnvelope(
+      {
+        taskId,
+        actorPeerId: this.peerId,
+        ...patch
+      },
+      this.encKey
+    );
+    const raw = await this.jsonRequest("POST", "/v1/tasks/status", envelope);
+    const decrypted = decryptEnvelope<{ task: HubTaskRequest }>(raw, this.encKey);
+    return decrypted.task;
   }
 
   async sendMessage(input: HubMessageInput): Promise<HubMessage> {
@@ -136,7 +208,8 @@ export class HubClient {
           peerId: this.peerId,
           name: this.peerName,
           platform: this.platform,
-          agents: this.agents
+          agents: this.agents,
+          availableClis: this.availableClis
         },
         this.encKey
       );
@@ -237,6 +310,12 @@ export class HubClient {
       } else if (eventName === "peers") {
         const data = decryptEnvelope<{ peers: HubPeer[] }>(parsed, this.encKey);
         this.options.onPeers?.(data.peers);
+      } else if (eventName === "task") {
+        const data = decryptEnvelope<{ task: HubTaskRequest; tasks: HubTaskRequest[] }>(parsed, this.encKey);
+        this.options.onTask?.(data.task, data.tasks);
+      } else if (eventName === "meta") {
+        const data = decryptEnvelope<{ hasPassword: boolean }>(parsed, this.encKey);
+        this.options.onMeta?.(data);
       } else if (eventName === "cleared") {
         this.options.onCleared?.();
       }
@@ -263,8 +342,10 @@ export class HubClient {
       const raw = await this.jsonRequest("GET", "/v1/messages?limit=150");
       const data = decryptEnvelope<{
         roomName: string;
+        hasPassword?: boolean;
         peers: HubPeer[];
         messages: HubMessage[];
+        tasks?: HubTaskRequest[];
       }>(raw, this.encKey);
       this.options.onSync?.(data);
       this.openEventStream();
@@ -308,7 +389,8 @@ export class HubClient {
           }
           if ((res.statusCode ?? 500) >= 400) {
             const serverError = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.statusCode}`;
-            reject(new Error(serverError));
+            const code = typeof parsed.code === "string" ? parsed.code : undefined;
+            reject(new HubClientError(serverError, code, res.statusCode));
             return;
           }
           resolve(parsed);

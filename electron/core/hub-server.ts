@@ -1,18 +1,32 @@
 import crypto from "node:crypto";
 import http from "node:http";
-import { decryptEnvelope, deriveHubKeys, encryptEnvelope, verifyAuthToken } from "./hub-crypto";
+import {
+  decryptEnvelope,
+  deriveHubKeys,
+  encryptEnvelope,
+  hashRoomPassword,
+  verifyAuthToken,
+  verifyRoomPassword,
+  type PasswordHashRecord
+} from "./hub-crypto";
 import {
   HUB_DEFAULT_PORT,
   HUB_MAX_FILES,
   HUB_MAX_MESSAGES,
+  HUB_MAX_TASKS,
   HUB_MAX_TEXT_LENGTH,
   VALID_AGENT_SOURCES,
   VALID_MESSAGE_KINDS,
+  VALID_TASK_AGENTS,
   type HubAgentSource,
   type HubMessage,
   type HubMessageInput,
   type HubMessageKind,
-  type HubPeer
+  type HubPeer,
+  type HubTaskInput,
+  type HubTaskRequest,
+  type HubTaskStatus,
+  type HubTaskTargetAgent
 } from "./hub-types";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -29,13 +43,16 @@ interface SseClient {
 export interface HubServerOptions {
   roomName: string;
   roomKey: string;
+  password?: string | null;
   host?: string;
   port?: number;
   allowFallbackPort?: boolean;
   initialMessages?: HubMessage[];
   onMessagesChange?: (messages: HubMessage[]) => void;
   onPeersChange?: (peers: HubPeer[]) => void;
+  onTasksChange?: (tasks: HubTaskRequest[]) => void;
   onIncomingMessage?: (message: HubMessage) => void;
+  onTaskEvent?: (task: HubTaskRequest) => void;
 }
 
 function sanitizeKind(raw: unknown): HubMessageKind {
@@ -48,6 +65,35 @@ function sanitizeAgent(raw: unknown): HubAgentSource {
   return typeof raw === "string" && (VALID_AGENT_SOURCES as readonly string[]).includes(raw)
     ? (raw as HubAgentSource)
     : "human";
+}
+
+function sanitizeTaskAgent(raw: unknown): HubTaskTargetAgent | null {
+  return typeof raw === "string" && (VALID_TASK_AGENTS as readonly string[]).includes(raw)
+    ? (raw as HubTaskTargetAgent)
+    : null;
+}
+
+const VALID_TASK_STATUSES: readonly HubTaskStatus[] = [
+  "pending",
+  "approved",
+  "running",
+  "completed",
+  "rejected",
+  "failed"
+];
+
+function sanitizeTaskStatus(raw: unknown): HubTaskStatus | null {
+  return typeof raw === "string" && (VALID_TASK_STATUSES as readonly string[]).includes(raw)
+    ? (raw as HubTaskStatus)
+    : null;
+}
+
+function sanitizeAvailableClis(raw: unknown): HubTaskTargetAgent[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .map((item) => sanitizeTaskAgent(item))
+    .filter((item): item is HubTaskTargetAgent => item !== null);
+  return [...new Set(list)];
 }
 
 function sanitizeString(raw: unknown, maxLen: number): string | undefined {
@@ -109,9 +155,11 @@ export class HubServer {
   private sseClients = new Map<string, SseClient>();
   private peers = new Map<string, HubPeer>();
   private messages: HubMessage[] = [];
+  private tasks: HubTaskRequest[] = [];
   private roomName: string;
   private authToken: string;
   private encKey: Buffer;
+  private passwordRecord: PasswordHashRecord | null = null;
   private host: string;
   private requestedPort: number;
   private allowFallbackPort: boolean;
@@ -120,20 +168,26 @@ export class HubServer {
   private pingTimer: NodeJS.Timeout | null = null;
   private onMessagesChange?: (messages: HubMessage[]) => void;
   private onPeersChange?: (peers: HubPeer[]) => void;
+  private onTasksChange?: (tasks: HubTaskRequest[]) => void;
   private onIncomingMessage?: (message: HubMessage) => void;
+  private onTaskEvent?: (task: HubTaskRequest) => void;
 
   constructor(options: HubServerOptions) {
     this.roomName = options.roomName.trim() || "Orchestrator Hub";
     const keys = deriveHubKeys(options.roomKey);
     this.authToken = keys.authToken;
     this.encKey = keys.encKey;
+    const initialPw = options.password?.trim() ?? "";
+    this.passwordRecord = initialPw ? hashRoomPassword(initialPw) : null;
     this.host = options.host ?? "0.0.0.0";
     this.requestedPort = options.port ?? HUB_DEFAULT_PORT;
     this.allowFallbackPort = Boolean(options.allowFallbackPort);
     this.messages = (options.initialMessages ?? []).slice(-HUB_MAX_MESSAGES);
     this.onMessagesChange = options.onMessagesChange;
     this.onPeersChange = options.onPeersChange;
+    this.onTasksChange = options.onTasksChange;
     this.onIncomingMessage = options.onIncomingMessage;
+    this.onTaskEvent = options.onTaskEvent;
   }
 
   async start(): Promise<number> {
@@ -224,17 +278,47 @@ export class HubServer {
     return [...slice];
   }
 
-  registerLocalPeer(peer: { peerId: string; name: string; platform: string; agents?: string[] }): void {
+  registerLocalPeer(peer: { peerId: string; name: string; platform: string; agents?: string[]; availableClis?: HubTaskTargetAgent[] }): void {
     this.upsertPeer({
       peerId: peer.peerId,
       name: peer.name,
       platform: peer.platform,
       role: "host",
       agents: peer.agents ?? [],
+      availableClis: peer.availableClis ?? this.peers.get(peer.peerId)?.availableClis ?? [],
       lastBranch: this.peers.get(peer.peerId)?.lastBranch ?? null,
       lastStatus: this.peers.get(peer.peerId)?.lastStatus ?? null,
       lastSeenAt: new Date().toISOString()
     });
+  }
+
+  hasPassword(): boolean {
+    return this.passwordRecord !== null;
+  }
+
+  setPassword(password: string | null): void {
+    const trimmed = password?.trim() ?? "";
+    this.passwordRecord = trimmed ? hashRoomPassword(trimmed) : null;
+    this.broadcastEncrypted("meta", { hasPassword: this.hasPassword() });
+  }
+
+  getTasks(): HubTaskRequest[] {
+    return [...this.tasks];
+  }
+
+  createLocalTask(
+    sender: { peerId: string; name: string; platform: string },
+    input: HubTaskInput
+  ): HubTaskRequest {
+    return this.createAndStoreTask(sender, input);
+  }
+
+  updateLocalTaskStatus(
+    actorPeerId: string,
+    taskId: string,
+    patch: { status: HubTaskStatus; autoApproved?: boolean; outputSummary?: string; errorMessage?: string }
+  ): HubTaskRequest {
+    return this.applyTaskStatusUpdate(actorPeerId, taskId, patch);
   }
 
   addLocalMessage(
@@ -289,7 +373,21 @@ export class HubServer {
           name?: unknown;
           platform?: unknown;
           agents?: unknown;
+          availableClis?: unknown;
+          password?: unknown;
         }>(body, this.encKey);
+
+        if (this.passwordRecord) {
+          const suppliedPw = typeof payload.password === "string" ? payload.password : "";
+          if (!suppliedPw) {
+            writeJson(res, 403, { code: "PASSWORD_REQUIRED", error: "This room requires a password." });
+            return;
+          }
+          if (!verifyRoomPassword(suppliedPw, this.passwordRecord)) {
+            writeJson(res, 403, { code: "INVALID_PASSWORD", error: "Incorrect room password." });
+            return;
+          }
+        }
 
         const peerId = sanitizeString(payload.peerId, 128);
         const name = sanitizeString(payload.name, 64);
@@ -301,6 +399,7 @@ export class HubServer {
         const agents = Array.isArray(payload.agents)
           ? payload.agents.filter((a): a is string => typeof a === "string").slice(0, 8)
           : [];
+        const availableClis = sanitizeAvailableClis(payload.availableClis);
         const existing = this.peers.get(peerId);
         this.upsertPeer({
           peerId,
@@ -308,6 +407,7 @@ export class HubServer {
           platform,
           role: existing?.role === "host" ? "host" : "client",
           agents: agents.length > 0 ? agents : existing?.agents ?? [],
+          availableClis: availableClis ?? existing?.availableClis ?? [],
           lastBranch: existing?.lastBranch ?? null,
           lastStatus: existing?.lastStatus ?? null,
           lastSeenAt: new Date().toISOString()
@@ -319,8 +419,10 @@ export class HubServer {
           encryptEnvelope(
             {
               roomName: this.roomName,
+              hasPassword: this.hasPassword(),
               peers: this.getPeers(),
-              messages: this.getMessages({ limit: 150 })
+              messages: this.getMessages({ limit: 150 }),
+              tasks: this.getTasks()
             },
             this.encKey
           )
@@ -335,6 +437,7 @@ export class HubServer {
           name?: unknown;
           platform?: unknown;
           agents?: unknown;
+          availableClis?: unknown;
           lastBranch?: unknown;
           lastStatus?: unknown;
         }>(body, this.encKey);
@@ -347,6 +450,7 @@ export class HubServer {
         const nextAgents = Array.isArray(payload.agents)
           ? payload.agents.filter((a): a is string => typeof a === "string").slice(0, 8)
           : existing?.agents ?? [];
+        const nextClis = sanitizeAvailableClis(payload.availableClis) ?? existing?.availableClis ?? [];
         const nextName = sanitizeString(payload.name, 64) ?? existing?.name ?? "Peer";
         const nextPlatform = sanitizeString(payload.platform, 32) ?? existing?.platform ?? "unknown";
         const nextBranch = sanitizeString(payload.lastBranch, 120) ?? existing?.lastBranch ?? null;
@@ -357,7 +461,8 @@ export class HubServer {
           existing.name !== nextName ||
           existing.lastBranch !== nextBranch ||
           existing.lastStatus !== nextStatus ||
-          existing.agents.join(",") !== nextAgents.join(",");
+          existing.agents.join(",") !== nextAgents.join(",") ||
+          (existing.availableClis ?? []).join(",") !== nextClis.join(",");
 
         this.peers.set(peerId, {
           peerId,
@@ -365,6 +470,7 @@ export class HubServer {
           platform: nextPlatform,
           role: existing?.role === "host" ? "host" : "client",
           agents: nextAgents,
+          availableClis: nextClis,
           lastBranch: nextBranch,
           lastStatus: nextStatus,
           lastSeenAt: new Date().toISOString()
@@ -398,8 +504,10 @@ export class HubServer {
           encryptEnvelope(
             {
               roomName: this.roomName,
+              hasPassword: this.hasPassword(),
               peers: this.getPeers(),
-              messages: this.getMessages({ since, limit })
+              messages: this.getMessages({ since, limit }),
+              tasks: this.getTasks()
             },
             this.encKey
           )
@@ -453,6 +561,79 @@ export class HubServer {
       if (method === "DELETE" && pathname === "/v1/messages") {
         this.clearMessages();
         writeJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/v1/tasks") {
+        const body = await readJsonBody(req);
+        const payload = decryptEnvelope<{
+          fromPeerId?: unknown;
+          fromPeerName?: unknown;
+          platform?: unknown;
+          toPeerId?: unknown;
+          targetAgent?: unknown;
+          prompt?: unknown;
+          branch?: unknown;
+        }>(body, this.encKey);
+
+        const fromPeerId = sanitizeString(payload.fromPeerId, 128);
+        const fromPeerName = sanitizeString(payload.fromPeerName, 64) ?? "Peer";
+        const platform = sanitizeString(payload.platform, 32) ?? "unknown";
+        const toPeerId = sanitizeString(payload.toPeerId, 128);
+        const targetAgent = sanitizeTaskAgent(payload.targetAgent);
+        const prompt = sanitizeString(payload.prompt, HUB_MAX_TEXT_LENGTH);
+        if (!fromPeerId || !toPeerId || !targetAgent || !prompt) {
+          writeJson(res, 400, { error: "fromPeerId, toPeerId, targetAgent, and prompt are required." });
+          return;
+        }
+        const task = this.createAndStoreTask(
+          { peerId: fromPeerId, name: fromPeerName, platform },
+          {
+            toPeerId,
+            targetAgent,
+            prompt,
+            branch: sanitizeString(payload.branch, 120)
+          }
+        );
+        writeJson(res, 200, encryptEnvelope({ task }, this.encKey));
+        return;
+      }
+
+      if (method === "POST" && pathname === "/v1/tasks/status") {
+        const body = await readJsonBody(req);
+        const payload = decryptEnvelope<{
+          taskId?: unknown;
+          actorPeerId?: unknown;
+          status?: unknown;
+          autoApproved?: unknown;
+          outputSummary?: unknown;
+          errorMessage?: unknown;
+        }>(body, this.encKey);
+
+        const taskId = sanitizeString(payload.taskId, 128);
+        const actorPeerId = sanitizeString(payload.actorPeerId, 128);
+        const status = sanitizeTaskStatus(payload.status);
+        if (!taskId || !actorPeerId || !status) {
+          writeJson(res, 400, { error: "taskId, actorPeerId, and valid status are required." });
+          return;
+        }
+        const existing = this.tasks.find((t) => t.id === taskId);
+        if (!existing) {
+          writeJson(res, 404, { error: "Task not found." });
+          return;
+        }
+        // Only the receiving peer can approve, run, complete, reject, or fail a delegated task.
+        if (existing.toPeerId !== actorPeerId) {
+          writeJson(res, 403, { error: "Only the target peer can update this task status." });
+          return;
+        }
+        const updated = this.applyTaskStatusUpdate(actorPeerId, taskId, {
+          status,
+          autoApproved: typeof payload.autoApproved === "boolean" ? payload.autoApproved : undefined,
+          outputSummary: sanitizeString(payload.outputSummary, 1600),
+          errorMessage: sanitizeString(payload.errorMessage, 400)
+        });
+        writeJson(res, 200, encryptEnvelope({ task: updated }, this.encKey));
         return;
       }
 
@@ -525,6 +706,7 @@ export class HubServer {
       platform: message.platform,
       role: existingPeer?.role ?? role,
       agents: [...agents].slice(0, 8),
+      availableClis: existingPeer?.availableClis ?? [],
       lastBranch: branch ?? existingPeer?.lastBranch ?? null,
       lastStatus: kind !== "chat" ? kind : existingPeer?.lastStatus ?? null,
       lastSeenAt: message.timestamp
@@ -535,6 +717,139 @@ export class HubServer {
     this.onIncomingMessage?.(message);
     this.broadcastEncrypted("message", { message, peers: this.getPeers() });
     return message;
+  }
+
+  private createAndStoreTask(
+    sender: { peerId: string; name: string; platform: string },
+    input: HubTaskInput
+  ): HubTaskRequest {
+    const prompt = input.prompt.trim().slice(0, HUB_MAX_TEXT_LENGTH);
+    if (!prompt) throw new Error("Task prompt is required.");
+    if (input.toPeerId === sender.peerId) {
+      throw new Error("Choose another teammate to delegate a task.");
+    }
+    const targetPeer = this.peers.get(input.toPeerId);
+    if (!targetPeer) {
+      throw new Error("Target peer is no longer online.");
+    }
+    const targetAgent = sanitizeTaskAgent(input.targetAgent);
+    if (!targetAgent) {
+      throw new Error("Unsupported target agent.");
+    }
+
+    const now = new Date().toISOString();
+    const task: HubTaskRequest = {
+      id: crypto.randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+      fromPeerId: sender.peerId,
+      fromPeerName: sender.name.trim().slice(0, 64) || "Peer",
+      toPeerId: targetPeer.peerId,
+      toPeerName: targetPeer.name,
+      targetAgent,
+      prompt,
+      branch: sanitizeString(input.branch, 120),
+      status: "pending"
+    };
+
+    this.tasks.push(task);
+    if (this.tasks.length > HUB_MAX_TASKS) {
+      this.tasks = this.tasks.slice(-HUB_MAX_TASKS);
+    }
+
+    this.onTasksChange?.([...this.tasks]);
+    this.onTaskEvent?.(task);
+    this.broadcastEncrypted("task", { task, tasks: this.getTasks() });
+
+    const snippet = prompt.length > 140 ? `${prompt.slice(0, 137)}...` : prompt;
+    this.createAndStoreMessage(
+      sender,
+      {
+        text: `Requested ${targetAgent} task for ${targetPeer.name}: ${snippet}`,
+        kind: "handoff",
+        agent: "human",
+        branch: task.branch
+      },
+      this.peers.get(sender.peerId)?.role === "host" ? "host" : "client"
+    );
+
+    return task;
+  }
+
+  private applyTaskStatusUpdate(
+    actorPeerId: string,
+    taskId: string,
+    patch: { status: HubTaskStatus; autoApproved?: boolean; outputSummary?: string; errorMessage?: string }
+  ): HubTaskRequest {
+    const idx = this.tasks.findIndex((t) => t.id === taskId);
+    if (idx === -1) throw new Error("Task not found.");
+    const current = this.tasks[idx];
+    if (current.toPeerId !== actorPeerId) {
+      throw new Error("Only the target peer can update this task status.");
+    }
+
+    const updated: HubTaskRequest = {
+      ...current,
+      status: patch.status,
+      updatedAt: new Date().toISOString(),
+      ...(patch.autoApproved !== undefined ? { autoApproved: patch.autoApproved } : {}),
+      ...(patch.outputSummary !== undefined ? { outputSummary: patch.outputSummary } : {}),
+      ...(patch.errorMessage !== undefined ? { errorMessage: patch.errorMessage } : {})
+    };
+    this.tasks[idx] = updated;
+
+    this.onTasksChange?.([...this.tasks]);
+    this.onTaskEvent?.(updated);
+    this.broadcastEncrypted("task", { task: updated, tasks: this.getTasks() });
+
+    const actor = this.peers.get(actorPeerId);
+    const senderInfo = {
+      peerId: actorPeerId,
+      name: actor?.name ?? updated.toPeerName,
+      platform: actor?.platform ?? "unknown"
+    };
+    const role = actor?.role ?? "client";
+
+    if (patch.status === "completed") {
+      const summary = patch.outputSummary?.trim();
+      const short = summary && summary.length > 180 ? `${summary.slice(0, 177)}...` : summary;
+      this.createAndStoreMessage(
+        senderInfo,
+        {
+          text: short
+            ? `Completed task from ${updated.fromPeerName}: ${short}`
+            : `Completed task from ${updated.fromPeerName}.`,
+          kind: "done",
+          agent: updated.targetAgent,
+          branch: updated.branch
+        },
+        role
+      );
+    } else if (patch.status === "rejected") {
+      this.createAndStoreMessage(
+        senderInfo,
+        {
+          text: `Rejected delegated ${updated.targetAgent} task from ${updated.fromPeerName}.`,
+          kind: "status",
+          agent: "human",
+          branch: updated.branch
+        },
+        role
+      );
+    } else if (patch.status === "failed") {
+      this.createAndStoreMessage(
+        senderInfo,
+        {
+          text: `Delegated ${updated.targetAgent} task failed: ${patch.errorMessage ?? "unknown error"}`,
+          kind: "blocked",
+          agent: updated.targetAgent,
+          branch: updated.branch
+        },
+        role
+      );
+    }
+
+    return updated;
   }
 
   private upsertPeer(peer: HubPeer): void {

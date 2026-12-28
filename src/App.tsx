@@ -116,13 +116,18 @@ export function App() {
   const showClaude = view === "claude" || (view === "overview" && state.claudeAccounts.length > 0);
   const showAntigravity = view === "overview" || view === "antigravity";
 
+  const pendingHubTasks = state.hub.tasks.filter(
+    (task) => task.toPeerId === state.hub.peerId && task.status === "pending"
+  ).length;
+  const hubBadgeTotal = view === "hub" ? pendingHubTasks : hubUnreadCount + pendingHubTasks;
+
   return (
     <div className="shell">
       <Sidebar
         currentView={view}
         collapsed={collapsed}
         state={state}
-        hubUnreadCount={hubUnreadCount}
+        hubUnreadCount={hubBadgeTotal}
         onSelect={setView}
       />
 

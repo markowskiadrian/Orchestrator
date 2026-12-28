@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   Copy,
   KeyRound,
+  Lock,
   LogOut,
+  Play,
   Plug,
   RefreshCw,
   Search,
   Send,
   Share2,
+  Shield,
+  ShieldAlert,
+  Square,
   Trash2,
   Wifi
 } from "lucide-react";
@@ -15,9 +22,13 @@ import type {
   HubAgentSource,
   HubMessage,
   HubMessageKind,
+  HubTaskRequest,
   OrchestratorState
 } from "../../electron/core/types";
 import { getStrings } from "../lib/i18n";
+import { HubDelegateTaskModal } from "./HubDelegateTaskModal";
+import { HubTaskApprovalModal } from "./HubTaskApprovalModal";
+import { HubTaskTrustModal } from "./HubTaskTrustModal";
 
 interface AgentHubViewProps {
   state: OrchestratorState;
@@ -74,8 +85,11 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
 
   const [roomName, setRoomName] = useState("Hackathon");
   const [portInput, setPortInput] = useState(String(settings.hubPort || 47821));
+  const [hostPassword, setHostPassword] = useState("");
   const [inviteInput, setInviteInput] = useState("");
   const [manualKey, setManualKey] = useState("");
+  const [joinPassword, setJoinPassword] = useState("");
+  const [roomPasswordDraft, setRoomPasswordDraft] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -83,6 +97,12 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
   const [search, setSearch] = useState("");
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [delegateOpen, setDelegateOpen] = useState(false);
+  const [trustOpen, setTrustOpen] = useState(false);
+  const [trustInitialPeerId, setTrustInitialPeerId] = useState<string | null>(null);
+  const [approvalTaskId, setApprovalTaskId] = useState<string | null>(null);
+  const [tasksExpanded, setTasksExpanded] = useState(false);
+  const autoOpenedTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [composerText, setComposerText] = useState("");
   const [composerKind, setComposerKind] = useState<HubMessageKind>("chat");
@@ -94,6 +114,23 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
 
   const isActiveRoom = hub.mode !== "off";
   const installedCount = hub.integrations.filter((i) => i.installed).length;
+  const remotePeers = hub.peers.filter((p) => p.peerId !== hub.peerId);
+  const pendingIncomingTasks = useMemo(
+    () => hub.tasks.filter((task) => task.toPeerId === hub.peerId && task.status === "pending"),
+    [hub.tasks, hub.peerId]
+  );
+  const approvalTask: HubTaskRequest | null = approvalTaskId
+    ? pendingIncomingTasks.find((tItem) => tItem.id === approvalTaskId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (pendingIncomingTasks.length === 0) return;
+    const newest = pendingIncomingTasks[pendingIncomingTasks.length - 1];
+    if (!autoOpenedTaskIdsRef.current.has(newest.id)) {
+      autoOpenedTaskIdsRef.current.add(newest.id);
+      setApprovalTaskId(newest.id);
+    }
+  }, [pendingIncomingTasks]);
 
   useEffect(() => {
     setPortInput(String(settings.hubPort || 47821));
@@ -148,9 +185,11 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
       const parsedPort = Number(portInput);
       const res = await window.orchestrator.hubStartHost({
         roomName: roomName.trim() || "Orchestrator Hub",
-        port: Number.isFinite(parsedPort) ? parsedPort : 47821
+        port: Number.isFinite(parsedPort) ? parsedPort : 47821,
+        password: hostPassword.trim() || undefined
       });
       if (!res.ok) setLocalError(res.error ?? "Could not start room.");
+      else setHostPassword("");
     } finally {
       setIsSubmitting(false);
     }
@@ -163,16 +202,35 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
     try {
       const res = await window.orchestrator.hubJoinRoom({
         inviteOrUrl: inviteInput.trim(),
-        roomKey: manualKey.trim() || undefined
+        roomKey: manualKey.trim() || undefined,
+        password: joinPassword.trim() || undefined
       });
-      if (!res.ok) setLocalError(res.error ?? "Could not join room.");
-      else {
+      if (!res.ok) {
+        setLocalError(res.error ?? "Could not join room.");
+        if (res.code === "PASSWORD_REQUIRED" || res.code === "INVALID_PASSWORD") {
+          document.getElementById("hub-join-password")?.focus();
+        }
+      } else {
         setInviteInput("");
         setManualKey("");
+        setJoinPassword("");
       }
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSaveRoomPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await window.orchestrator.hubSetPassword(roomPasswordDraft.trim() || null);
+    if (res.ok) setRoomPasswordDraft("");
+    else setLocalError(res.error ?? "Could not update password.");
+  };
+
+  const handleRemoveRoomPassword = async () => {
+    const res = await window.orchestrator.hubSetPassword(null);
+    if (res.ok) setRoomPasswordDraft("");
+    else setLocalError(res.error ?? "Could not remove password.");
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -236,16 +294,30 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
               />
             </div>
 
-            <div className="hub-field hub-field--narrow">
-              <label htmlFor="hub-room-port">{t.hub.portLabel}</label>
-              <input
-                id="hub-room-port"
-                type="number"
-                min={1024}
-                max={65535}
-                value={portInput}
-                onChange={(e) => setPortInput(e.target.value)}
-              />
+            <div className="hub-field-row">
+              <div className="hub-field hub-field--narrow">
+                <label htmlFor="hub-room-port">{t.hub.portLabel}</label>
+                <input
+                  id="hub-room-port"
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={portInput}
+                  onChange={(e) => setPortInput(e.target.value)}
+                />
+              </div>
+
+              <div className="hub-field">
+                <label htmlFor="hub-host-password">{t.hub.passwordLabel}</label>
+                <input
+                  id="hub-host-password"
+                  type="password"
+                  value={hostPassword}
+                  onChange={(e) => setHostPassword(e.target.value)}
+                  placeholder={t.hub.passwordPlaceholder}
+                  autoComplete="new-password"
+                />
+              </div>
             </div>
 
             <button
@@ -285,6 +357,18 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
                 onChange={(e) => setManualKey(e.target.value)}
                 placeholder={t.hub.keyPlaceholder}
                 className="mono-input"
+              />
+            </div>
+
+            <div className="hub-field">
+              <label htmlFor="hub-join-password">{t.hub.passwordJoinLabel}</label>
+              <input
+                id="hub-join-password"
+                type="password"
+                value={joinPassword}
+                onChange={(e) => setJoinPassword(e.target.value)}
+                placeholder={t.hub.passwordPlaceholder}
+                autoComplete="current-password"
               />
             </div>
 
@@ -373,12 +457,52 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
           />
           <strong className="hub-room-bar__name">{hub.roomName || t.views.hub}</strong>
           <span className="pill">{hub.mode === "host" ? t.hub.statusHost : t.hub.statusClient}</span>
+          {hub.hasPassword && (
+            <span className="pill pill--accent">
+              <Lock size={10} aria-hidden="true" />
+              {t.hub.passwordProtectedPill}
+            </span>
+          )}
+          {hub.trustedAutoApprovePeerIds.length > 0 && (
+            <button
+              type="button"
+              className="pill pill--danger hub-auto-pill"
+              onClick={() => void window.orchestrator.hubRevokeAllAutoApprove()}
+              title={t.hub.trustRevokeAll}
+            >
+              <ShieldAlert size={11} aria-hidden="true" />
+              {t.hub.autoPill(hub.trustedAutoApprovePeerIds.length)} · {t.hub.trustRevoke}
+            </button>
+          )}
           {hub.status === "reconnecting" && <span className="pill pill--warning">{t.hub.statusReconnecting}</span>}
           {hub.status === "starting" && <span className="pill pill--warning">{t.hub.statusConnecting}</span>}
           <span className="hub-subtle tabular">{t.hub.peersCount(hub.peers.length)}</span>
         </div>
 
         <div className="hub-room-bar__actions">
+          <button
+            type="button"
+            className="btn btn--sm"
+            disabled={remotePeers.length === 0}
+            title={remotePeers.length === 0 ? t.hub.delegateNoPeers : t.hub.delegateBtn}
+            onClick={() => setDelegateOpen(true)}
+          >
+            <Play size={12} aria-hidden="true" />
+            {t.hub.delegateBtn}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => {
+              setTrustInitialPeerId(null);
+              setTrustOpen(true);
+            }}
+          >
+            <Shield size={12} aria-hidden="true" />
+            {t.hub.trustBtn}
+          </button>
+
           <div className="hub-invite-anchor" ref={inviteRef}>
             <button
               type="button"
@@ -446,18 +570,58 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
                 )}
 
                 {hub.mode === "host" && (
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    onClick={() => void window.orchestrator.hubRegenerateKey()}
-                  >
-                    <RefreshCw size={12} aria-hidden="true" />
-                    {t.hub.regenerateKey}
-                  </button>
+                  <>
+                    <div className="hub-popover-divider" aria-hidden="true" />
+                    <form className="hub-field" onSubmit={(e) => void handleSaveRoomPassword(e)}>
+                      <div className="hub-int-head">
+                        <label htmlFor="hub-room-pw-edit">{t.hub.passwordLabel}</label>
+                        <span className={`pill${hub.hasPassword ? " pill--accent" : ""}`}>
+                          {hub.hasPassword ? t.hub.passwordActive : t.hub.passwordNone}
+                        </span>
+                      </div>
+                      <div className="hub-password-row">
+                        <input
+                          id="hub-room-pw-edit"
+                          type="password"
+                          value={roomPasswordDraft}
+                          onChange={(e) => setRoomPasswordDraft(e.target.value)}
+                          placeholder={t.hub.passwordNewPlaceholder}
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn--sm"
+                          disabled={!roomPasswordDraft.trim()}
+                        >
+                          {t.hub.passwordSave}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="hub-popover-actions">
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => void window.orchestrator.hubRegenerateKey()}
+                      >
+                        <RefreshCw size={12} aria-hidden="true" />
+                        {t.hub.regenerateKey}
+                      </button>
+                      {hub.hasPassword && (
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={() => void handleRemoveRoomPassword()}
+                        >
+                          {t.hub.passwordRemove}
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 {diagnostics.platform === "win32" && (
-                  <span className="hub-subtle">{t.hub.windowsFirewallHint}</span>
+                  <span className="hub-subtle hub-popover-note">{t.hub.windowsFirewallHint}</span>
                 )}
               </div>
             )}
@@ -482,6 +646,98 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
       {displayError && (
         <div className="banner" role="alert">
           <span>{displayError}</span>
+        </div>
+      )}
+
+      {pendingIncomingTasks.length > 0 && (
+        <div className="hub-pending-banner" role="alert">
+          <div className="hub-pending-banner__info">
+            <ShieldAlert size={15} aria-hidden="true" />
+            <span>
+              {t.hub.pendingBanner(
+                pendingIncomingTasks[0].fromPeerName,
+                pendingIncomingTasks[0].targetAgent
+              )}
+            </span>
+            {pendingIncomingTasks.length > 1 && (
+              <span className="pill pill--warning tabular">+{pendingIncomingTasks.length - 1}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            onClick={() => setApprovalTaskId(pendingIncomingTasks[0].id)}
+          >
+            {t.hub.pendingReview}
+          </button>
+        </div>
+      )}
+
+      {hub.tasks.length > 0 && (
+        <div className="hub-task-strip">
+          <button
+            type="button"
+            className="hub-task-strip__toggle"
+            aria-expanded={tasksExpanded}
+            onClick={() => setTasksExpanded((v) => !v)}
+          >
+            {tasksExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+            <strong>{t.hub.tasksHeading}</strong>
+            <span className="hub-subtle tabular">{hub.tasks.length}</span>
+          </button>
+
+          {tasksExpanded && (
+            <div className="hub-task-list">
+              {[...hub.tasks].reverse().slice(0, 12).map((task) => {
+                const isMineRunning = task.toPeerId === hub.peerId && task.status === "running";
+                const isMinePending = task.toPeerId === hub.peerId && task.status === "pending";
+                const statusClass =
+                  task.status === "completed"
+                    ? "pill pill--accent"
+                    : task.status === "failed" || task.status === "rejected"
+                      ? "pill pill--danger"
+                      : task.status === "running" || task.status === "pending"
+                        ? "pill pill--warning"
+                        : "pill";
+                return (
+                  <div className="hub-task-item" key={task.id}>
+                    <div className="hub-task-item__head">
+                      <span className={statusClass}>{t.hub.taskStatuses[task.status]}</span>
+                      {task.autoApproved && <span className="pill pill--danger">{t.hub.taskAutoTag}</span>}
+                      <strong>
+                        {task.fromPeerName} → {task.toPeerName}
+                      </strong>
+                      <span className="pill">{task.targetAgent}</span>
+                      {isMinePending && (
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--sm hub-task-item__btn"
+                          onClick={() => setApprovalTaskId(task.id)}
+                        >
+                          {t.hub.pendingReview}
+                        </button>
+                      )}
+                      {isMineRunning && (
+                        <button
+                          type="button"
+                          className="btn btn--sm hub-task-item__btn"
+                          onClick={() => void window.orchestrator.hubCancelTask(task.id)}
+                        >
+                          <Square size={11} aria-hidden="true" />
+                          {t.hub.taskCancel}
+                        </button>
+                      )}
+                    </div>
+                    <span className="hub-task-item__prompt">{task.prompt}</span>
+                    {task.errorMessage && <span className="hub-inline-error hub-subtle">{task.errorMessage}</span>}
+                    {task.outputSummary && task.status === "completed" && (
+                      <span className="hub-subtle hub-task-item__out">{task.outputSummary}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -629,6 +885,36 @@ export function AgentHubView({ state, onOpenIntegrations }: AgentHubViewProps) {
           {t.hub.send}
         </button>
       </form>
+
+      {delegateOpen && (
+        <HubDelegateTaskModal
+          lang={lang}
+          hub={hub}
+          onClose={() => setDelegateOpen(false)}
+        />
+      )}
+
+      {approvalTask && (
+        <HubTaskApprovalModal
+          lang={lang}
+          task={approvalTask}
+          workspaceDir={hub.workspaceDir}
+          onOpenTrust={(peerId) => {
+            setTrustInitialPeerId(peerId);
+            setTrustOpen(true);
+          }}
+          onClose={() => setApprovalTaskId(null)}
+        />
+      )}
+
+      {trustOpen && (
+        <HubTaskTrustModal
+          lang={lang}
+          hub={hub}
+          initialPeerId={trustInitialPeerId}
+          onClose={() => setTrustOpen(false)}
+        />
+      )}
     </div>
   );
 }

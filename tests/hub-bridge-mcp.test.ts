@@ -123,7 +123,23 @@ describe("HubBridge & MCP protocol", () => {
         };
         messages.push(created);
         return { ok: true, message: created };
-      }
+      },
+      createTask: async (input) => ({
+        ok: true,
+        task: {
+          id: "t-1",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          fromPeerId: "self-1",
+          fromPeerName: "Adrian",
+          toPeerId: "teammate-1",
+          toPeerName: input.toPeer,
+          targetAgent: input.targetAgent as "codex" | "claude" | "antigravity",
+          prompt: input.prompt,
+          branch: input.branch,
+          status: "pending"
+        }
+      })
     };
 
     const init = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize" }, client);
@@ -155,6 +171,26 @@ describe("HubBridge & MCP protocol", () => {
     const announceText = ((announce?.result as { content: Array<{ text: string }> }).content[0]).text;
     expect(announceText).toContain("Potential overlaps from teammates");
     expect(announceText).toContain("Marek");
+
+    const delegated = await handleMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "hub_delegate_task",
+          arguments: {
+            peer_name: "Marek",
+            agent: "codex",
+            prompt: "Run schema migration check"
+          }
+        }
+      },
+      client
+    );
+    const delegatedText = ((delegated?.result as { content: Array<{ text: string }> }).content[0]).text;
+    expect(delegatedText).toContain("pending");
+    expect(delegatedText).toContain("Marek");
 
     await bridge.stop();
     expect(fs.existsSync(bridgePath)).toBe(false);
