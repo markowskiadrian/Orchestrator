@@ -1,0 +1,160 @@
+export type AppTheme = "dark" | "light" | "system";
+export type RefreshPolicy = "onReset" | "manual";
+export type AccountSortMode = "recommended" | "soonestReset";
+export type WarmupScheduleMode = "off" | "afterFiveHourReset" | "dailyTime" | "both";
+export type ActiveView = "overview" | "codex" | "antigravity" | "settings";
+
+export interface RateLimitWindow {
+  usedPercent: number;
+  limitWindowSeconds: number;
+  resetAfterSeconds: number | null;
+  resetAt: string | null;
+}
+
+export interface AdditionalRateLimit {
+  name: string;
+  primaryWindow: RateLimitWindow | null;
+  secondaryWindow: RateLimitWindow | null;
+}
+
+export interface CodexUsageSnapshot {
+  planType: string | null;
+  allowed: boolean;
+  limitReached: boolean;
+  primaryWindow: RateLimitWindow | null;
+  secondaryWindow: RateLimitWindow | null;
+  additionalLimits: AdditionalRateLimit[];
+  fetchedAt: string;
+}
+
+export interface CodexAccount {
+  id: string;
+  label: string;
+  email: string;
+  accountId: string;
+  planType: string;
+  subscriptionUntil: string | null;
+  rawAuthJson: string | null;
+  warmupEnabled: boolean;
+  lastWarmupAt: string | null;
+  lastWarmupStatus: string | null;
+  cachedUsage: CodexUsageSnapshot | null;
+  addedAt: string;
+}
+
+export interface AntigravityBucket {
+  id: string;
+  label: string;
+  window: "5h" | "weekly" | "other";
+  remainingPercent: number | null;
+  resetAt: string | null;
+  resetLabel: string | null;
+  description: string | null;
+}
+
+export interface AntigravityGroup {
+  name: string;
+  description: string | null;
+  buckets: AntigravityBucket[];
+}
+
+export type AntigravityStatus = "connected" | "signedOut" | "cliMissing" | "error";
+
+export interface AntigravitySnapshot {
+  status: AntigravityStatus;
+  description: string | null;
+  groups: AntigravityGroup[];
+  rawOutput: string | null;
+  errorMessage: string | null;
+  fetchedAt: string;
+}
+
+export interface AppSettings {
+  theme: AppTheme;
+  refreshPolicy: RefreshPolicy;
+  sortMode: AccountSortMode;
+  warmupMode: WarmupScheduleMode;
+  dailyWarmupHour: number;
+  dailyWarmupMinute: number;
+  maskEmails: boolean;
+}
+
+export interface DiagnosticsInfo {
+  platform: string;
+  codexPath: string | null;
+  agyPath: string | null;
+  authFilePath: string;
+  authFileExists: boolean;
+  vaultFilePath: string;
+}
+
+export interface ScheduledCheckInfo {
+  date: string;
+  accountIds: string[];
+  labels: string[];
+}
+
+export interface OrchestratorState {
+  accounts: CodexAccount[];
+  activeAccountId: string | null;
+  recommendedNextId: string | null;
+  antigravity: AntigravitySnapshot;
+  settings: AppSettings;
+  diagnostics: DiagnosticsInfo;
+  nextScheduledCheck: ScheduledCheckInfo | null;
+  isRefreshing: boolean;
+  refreshingAccountIds: string[];
+  isRefreshingAntigravity: boolean;
+  warmingAccountIds: string[];
+  loggingInSlotId: string | null;
+  isLoggingInNew: boolean;
+  statusMessage: string | null;
+  errorMessage: string | null;
+}
+
+export interface VaultData {
+  accounts: CodexAccount[];
+  settings: AppSettings;
+}
+
+export interface PlaceholderInput {
+  label: string;
+  email?: string;
+}
+
+export interface OrchestratorAPI {
+  getState: () => Promise<OrchestratorState>;
+  onStateChange: (listener: (state: OrchestratorState) => void) => () => void;
+  addPlaceholders: (entries: PlaceholderInput[]) => Promise<{ added: number }>;
+  importCurrentAuth: (label?: string) => Promise<boolean>;
+  importAuthFile: (label?: string) => Promise<boolean>;
+  startOAuthLogin: (options: {
+    slotId?: string | null;
+    label?: string | null;
+    switchImmediately?: boolean;
+  }) => Promise<boolean>;
+  cancelOAuthLogin: () => Promise<void>;
+  switchAccount: (accountId: string) => Promise<void>;
+  refreshAccount: (accountId: string) => Promise<void>;
+  refreshAll: () => Promise<void>;
+  warmupAccount: (accountId: string) => Promise<void>;
+  renameAccount: (accountId: string, label: string) => Promise<void>;
+  setAccountEmail: (accountId: string, email: string) => Promise<void>;
+  toggleWarmup: (accountId: string, enabled: boolean) => Promise<void>;
+  exportAuth: (accountId: string) => Promise<boolean>;
+  deleteAccount: (accountId: string) => Promise<void>;
+  refreshAntigravity: () => Promise<void>;
+  openAntigravityLogin: () => Promise<void>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  clearError: () => Promise<void>;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: "dark",
+  refreshPolicy: "onReset",
+  sortMode: "recommended",
+  warmupMode: "off",
+  dailyWarmupHour: 7,
+  dailyWarmupMinute: 30,
+  maskEmails: false
+};
