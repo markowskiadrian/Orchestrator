@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { createIdleForecastSnapshot } from "../electron/core/codex-reset-forecast";
+import { DEFAULT_SETTINGS, type CodexAccount, type OrchestratorState } from "../electron/core/types";
+import { createInitialUpdateState } from "../electron/core/updater";
+import { selectCompactWidgetTarget } from "../electron/core/widget-logic";
+
+const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
+const iso = (offsetSec: number) => new Date(nowMs + offsetSec * 1000).toISOString();
+
+function makeState(accounts: CodexAccount[]): OrchestratorState {
+  return {
+    profileName: "Adrian",
+    accounts,
+    activeAccountId: accounts[0]?.id ?? null,
+    claudeAccounts: [],
+    activeClaudeAccountId: null,
+    antigravity: {
+      status: "signedOut",
+      description: null,
+      groups: [],
+      rawOutput: null,
+      errorMessage: null,
+      fetchedAt: iso(0)
+    },
+    settings: DEFAULT_SETTINGS,
+    diagnostics: {
+      platform: "darwin",
+      codexPath: null,
+      claudePath: null,
+      agyPath: null,
+      authFilePath: "",
+      authFileExists: false,
+      vaultFilePath: ""
+    },
+    nextScheduledCheck: null,
+    resetForecast: createIdleForecastSnapshot(),
+    isRefreshingForecast: false,
+    burnReminder: {
+      level: "none",
+      effectiveProb24h: null,
+      effectiveProb48h: null,
+      accountsWithHeadroom: 0,
+      avgRemainingPct: null,
+      bestCandidate: null,
+      reasonKey: "calm"
+    },
+    widgetOpen: true,
+    updateState: createInitialUpdateState("0.2.0", false),
+    isRefreshing: false,
+    refreshingAccountIds: [],
+    refreshingClaudeIds: [],
+    isRefreshingAntigravity: false,
+    warmingAccountIds: [],
+    loggingInSlotId: null,
+    isLoggingInNew: false,
+    statusMessage: null,
+    errorMessage: null
+  };
+}
+
+function makeAccount(id: string, used5h: number, reset5hSec: number, used7d = 20): CodexAccount {
+  return {
+    id,
+    label: id,
+    email: `${id}@example.test`,
+    accountId: "ws",
+    userId: id,
+    planType: "team",
+    subscriptionUntil: null,
+    rawAuthJson: "{}",
+    warmupEnabled: true,
+    lastWarmupAt: null,
+    lastWarmupStatus: null,
+    cachedUsage: {
+      planType: "team",
+      allowed: used5h < 100,
+      limitReached: used5h >= 100,
+      additionalLimits: [],
+      fetchedAt: iso(0),
+      primaryWindow: { usedPercent: used5h, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(reset5hSec) },
+      secondaryWindow: { usedPercent: used7d, limitWindowSeconds: 604800, resetAfterSeconds: null, resetAt: iso(86400 * 4) }
+    },
+    addedAt: iso(0)
+  };
+}
+
+describe("selectCompactWidgetTarget", () => {
+  it("prioritizes a full ready 5h account over partial accounts", () => {
+    const state = makeState([
+      makeAccount("partial", 40, 600),
+      makeAccount("full", 0, 9000, 10)
+    ]);
+    const target = selectCompactWidgetTarget(state, nowMs);
+    expect(target?.id).toBe("full");
+    expect(target?.reason).toBe("full");
+  });
+
+  it("falls back to the soonest resetting account when none are full", () => {
+    const state = makeState([
+      makeAccount("later", 50, 7200),
+      makeAccount("soon", 100, 900)
+    ]);
+    const target = selectCompactWidgetTarget(state, nowMs);
+    expect(target?.id).toBe("soon");
+    expect(target?.reason).toBe("soonestReset");
+  });
+});
