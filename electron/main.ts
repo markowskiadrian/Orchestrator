@@ -877,6 +877,7 @@ async function performCodexSwitch(accountId: string): Promise<void> {
     await startOAuth({ slotId: target.id, switchImmediately: true });
     return;
   }
+  const previousActiveId = activeAccountId;
   try {
     await withChatGPTRestart(settings.restartChatGPTOnSwitch, async () => {
       accounts = switchToAccount(accountId, accounts);
@@ -885,8 +886,10 @@ async function performCodexSwitch(accountId: string): Promise<void> {
     recomputeActive();
     const who = accountDisplayName(target, settings.maskEmails);
     setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
-    await refreshAccounts([accountId]);
-    scheduleNextReset();
+    if (previousActiveId && previousActiveId !== accountId) {
+      await refreshAccounts([previousActiveId]);
+      scheduleNextReset();
+    }
   } catch (err) {
     setError(err instanceof Error ? err.message : String(err));
   }
@@ -1377,13 +1380,16 @@ function registerIpc(): void {
       openTerminalCommand("claude login");
       return;
     }
+    const previousActiveClaudeId = activeClaudeAccountId;
     try {
       await writeLiveClaudeCredentials(target.rawCredentialsJson);
       recomputeActive();
       const who = accountDisplayName(target, settings.maskEmails);
       setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
-      await refreshClaudeAccounts([accountId]);
-      scheduleNextReset();
+      if (previousActiveClaudeId && previousActiveClaudeId !== accountId) {
+        await refreshClaudeAccounts([previousActiveClaudeId]);
+        scheduleNextReset();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
