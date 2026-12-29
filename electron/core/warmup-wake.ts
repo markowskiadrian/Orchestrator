@@ -1,0 +1,115 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+export const WINDOW_MS = 5 * 60 * 60_000;
+export const WAKE_LEAD_MS = 90_000;
+export const WAKE_HORIZON_DAYS = 7;
+
+/** Start times of consecutive 5h windows on one calendar day, beginning at the anchor time. */
+export function computeDaySlots(day: Date, anchorHour: number, anchorMinute: number): Date[] {
+  const first = new Date(day);
+  first.setHours(Math.min(23, Math.max(0, Math.floor(anchorHour))), Math.min(59, Math.max(0, Math.floor(anchorMinute))), 0, 0);
+  const slots: Date[] = [];
+  for (let t = first.getTime(); new Date(t).getDate() === first.getDate(); t += WINDOW_MS) {
+    slots.push(new Date(t));
+  }
+  return slots;
+}
+
+/** Next window start strictly after `from`. */
+export function nextWarmupSlot(from: Date, anchorHour: number, anchorMinute: number): Date {
+  for (let d = 0; d <= 2; d++) {
+    const day = new Date(from);
+    day.setDate(day.getDate() + d);
+    const hit = computeDaySlots(day, anchorHour, anchorMinute).find((s) => s.getTime() > from.getTime());
+    if (hit) return hit;
+  }
+  throw new Error("no warmup slot found");
+}
+
+/** Window starts from `from` over the next `days` days (inclusive of today's remaining slots). */
+export function computeUpcomingSlots(from: Date, anchorHour: number, anchorMinute: number, days = WAKE_HORIZON_DAYS): Date[] {
+  const out: Date[] = [];
+  for (let d = 0; d < days; d++) {
+    const day = new Date(from);
+    day.setDate(day.getDate() + d);
+    for (const s of computeDaySlots(day, anchorHour, anchorMinute)) {
+      if (s.getTime() - WAKE_LEAD_MS > from.getTime()) out.push(s);
+    }
+  }
+  return out;
+}
+
+/** pmset date format: MM/DD/YY HH:MM:SS, wake happens WAKE_LEAD_MS before the slot. */
+export function formatPmsetDate(slot: Date): string {
+  const w = new Date(slot.getTime() - WAKE_LEAD_MS);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(w.getMonth() + 1)}/${p(w.getDate())}/${p(w.getFullYear() % 100)} ${p(w.getHours())}:${p(w.getMinutes())}:${p(w.getSeconds())}`;
+}
+
+/** Shell script: cancel previously scheduled wakes, drop legacy repeat entry, schedule new ones. */
+export function buildWakeScript(previous: string[], next: string[]): string {
+  const lines = ["pmset repeat cancel || true"];
+  for (const d of previous) lines.push(`pmset schedule cancel wake "${d}" || true`);
+  for (const d of next) lines.push(`pmset schedule wake "${d}"`);
+  return lines.join("; ");
+}
+
+interface WakeState {
+  dates: string[];
+  anchor: string;
+  until: number;
+}
+
+function readState(file: string): WakeState | null {
+  try {
+    if (!existsSync(file)) return null;
+    return JSON.parse(readFileSync(file, "utf8")) as WakeState;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Syncs one-time macOS wake events (pmset schedule) with the 5h warm-up windows.
+ * Shows a native administrator prompt, so with `force=false` it only runs when coverage
+ * is about to expire or the anchor changed.
+ */
+export function syncMacosWarmupWake(
+  enabled: boolean,
+  hour: number,
+  minute: number,
+  stateFile: string,
+  force: boolean
+): Promise<boolean> {
+  if (process.platform !== "darwin") return Promise.resolve(false);
+  const state = readState(stateFile);
+  const anchor = `${hour}:${minute}`;
+  const now = new Date();
+
+  if (!enabled && !state) return Promise.resolve(true);
+  if (enabled && !force && state && state.anchor === anchor && state.until - now.getTime() > 2 * 24 * 60 * 60_000) {
+    return Promise.resolve(true);
+  }
+
+  const slots = enabled ? computeUpcomingSlots(now, hour, minute) : [];
+  const dates = slots.map(formatPmsetDate);
+  const script = buildWakeScript(state?.dates ?? [], dates);
+  const osa = `do shell script "${script.replace(/"/g, '\\"')}" with administrator privileges`;
+  return new Promise((resolve) => {
+    execFile("osascript", ["-e", osa], (error) => {
+      if (error) {
+        console.warn("[warmup-wake] Failed to update pmset schedule:", error.message);
+        resolve(false);
+        return;
+      }
+      const until = slots.length ? slots[slots.length - 1].getTime() : 0;
+      try {
+        writeFileSync(stateFile, JSON.stringify({ dates, anchor, until } satisfies WakeState));
+      } catch {
+        /* state is best-effort */
+      }
+      resolve(true);
+    });
+  });
+}

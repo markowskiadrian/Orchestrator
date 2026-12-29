@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -34,6 +34,7 @@ import {
   WARMUP_JITTER_MIN_MS
 } from "./core/jitter";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
+import { nextWarmupSlot, syncMacosWarmupWake } from "./core/warmup-wake";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
@@ -128,7 +129,21 @@ let resetTimer: NodeJS.Timeout | null = null;
 let forecastTimer: NodeJS.Timeout | null = null;
 let dailyWarmupTimer: NodeJS.Timeout | null = null;
 let widgetSaveTimer: NodeJS.Timeout | null = null;
-let lastDailyWarmupDay: string | null = null;
+let lastWarmupSlotMs = 0;
+
+function dailyWarmupEnabled(): boolean {
+  return settings.warmupMode === "dailyTime" || settings.warmupMode === "both";
+}
+
+function syncWarmupWake(force: boolean): void {
+  void syncMacosWarmupWake(
+    dailyWarmupEnabled(),
+    settings.dailyWarmupHour,
+    settings.dailyWarmupMinute,
+    path.join(app.getPath("userData"), "warmup-wake.json"),
+    force
+  );
+}
 let lastWidgetSnapshotHash = "";
 let lastWidgetReloadAtMs = 0;
 let hubManager: HubManager | null = null;
@@ -464,17 +479,14 @@ function scheduleDailyWarmup(): void {
   if (settings.warmupMode !== "dailyTime" && settings.warmupMode !== "both") return;
 
   const now = new Date();
-  const target = new Date(now);
-  target.setHours(settings.dailyWarmupHour, settings.dailyWarmupMinute, 0, 0);
-  if (target.getTime() <= now.getTime()) {
-    target.setDate(target.getDate() + 1);
-  }
-  const delay = Math.max(1000, target.getTime() - now.getTime());
+  const target = nextWarmupSlot(now, settings.dailyWarmupHour, settings.dailyWarmupMinute);
+  // Cap the delay so a timer paused by system sleep is re-evaluated against wall-clock time.
+  const delay = Math.min(60_000, Math.max(1000, target.getTime() - now.getTime()));
+  const targetMs = target.getTime();
 
   dailyWarmupTimer = setTimeout(async () => {
-    const dayKey = new Date().toISOString().slice(0, 10);
-    if (lastDailyWarmupDay !== dayKey) {
-      lastDailyWarmupDay = dayKey;
+    if (Date.now() >= targetMs && lastWarmupSlotMs !== targetMs) {
+      lastWarmupSlotMs = targetMs;
       const nowMs = Date.now();
       const eligibleIds = accounts
         .filter((account) => {
@@ -1548,6 +1560,7 @@ function registerIpc(): void {
       settings.dailyWarmupMinute !== prevMin
     ) {
       scheduleDailyWarmup();
+      syncWarmupWake(true);
     }
     if (settings.theme !== prevTheme) applyWindowThemeOverlay();
     if (settings.resetForecastEnabled !== prevForecast) {
@@ -1791,6 +1804,8 @@ if (!gotLock) {
     }
 
     scheduleDailyWarmup();
+    syncWarmupWake(false);
+    powerMonitor.on("resume", () => scheduleDailyWarmup());
     scheduleForecastRefresh();
     void refreshStartupNeeded();
     if (settings.usageAnalyticsEnabled) {
