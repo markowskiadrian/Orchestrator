@@ -1,5 +1,7 @@
 export const DEFAULT_JITTER_MIN_MS = 1_200;
 export const DEFAULT_JITTER_MAX_MS = 3_800;
+export const WARMUP_JITTER_MIN_MS = 4_000;
+export const WARMUP_JITTER_MAX_MS = 12_000;
 
 export function randomJitterMs(
   minMs: number = DEFAULT_JITTER_MIN_MS,

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
-  orderAccounts
+  orderAccounts,
+  selectAfterResetWarmupIds
 } from "../electron/core/ordering";
 import type { CodexAccount } from "../electron/core/types";
 
@@ -16,8 +17,8 @@ function makeAccount(overrides: Partial<CodexAccount> & { label: string }): Code
     planType: overrides.planType ?? "plus",
     subscriptionUntil: null,
     rawAuthJson: "rawAuthJson" in overrides ? (overrides.rawAuthJson ?? null) : "{}",
-    warmupEnabled: true,
-    lastWarmupAt: null,
+    warmupEnabled: overrides.warmupEnabled ?? true,
+    lastWarmupAt: overrides.lastWarmupAt ?? null,
     lastWarmupStatus: null,
     cachedUsage: overrides.cachedUsage ?? null,
     addedAt: new Date(1800000000000).toISOString()
@@ -128,5 +129,41 @@ describe("orderAccounts & reset scheduler", () => {
 
     const needed = accountsNeedingStartupRefresh(candidates, activeStale.id, "onReset", nowMs);
     expect(needed.sort()).toEqual(["ActiveStale", "IdlePassed"]);
+  });
+
+  it("selects only linked, enabled, cooled-down accounts at 0% used for post-reset warmup", () => {
+    const usage = (usedPercent: number) => ({
+      planType: "plus", allowed: true, limitReached: false, additionalLimits: [], fetchedAt: iso(0),
+      primaryWindow: { usedPercent, limitWindowSeconds: 18000, resetAfterSeconds: null, resetAt: iso(18000) },
+      secondaryWindow: null
+    });
+
+    const ready = makeAccount({ label: "Ready", cachedUsage: usage(0) });
+    const readyCoolingDone = makeAccount({
+      label: "CooledDown",
+      lastWarmupAt: iso(-3600),
+      cachedUsage: usage(0)
+    });
+    const cooling = makeAccount({
+      label: "Cooling",
+      lastWarmupAt: iso(-300),
+      cachedUsage: usage(0)
+    });
+    const disabled = makeAccount({
+      label: "Disabled",
+      warmupEnabled: false,
+      cachedUsage: usage(0)
+    });
+    const active = makeAccount({ label: "AlreadyUsed", cachedUsage: usage(15) });
+    const unlinked = makeAccount({ label: "Unlinked", rawAuthJson: null, cachedUsage: usage(0) });
+
+    const all = [ready, readyCoolingDone, cooling, disabled, active, unlinked];
+    expect(
+      selectAfterResetWarmupIds(all, { cooldownMs: 30 * 60_000, nowMs })
+    ).toEqual(["Ready", "CooledDown"]);
+
+    expect(
+      selectAfterResetWarmupIds(all, { cooldownMs: 30 * 60_000, filterIds: ["Ready"], nowMs })
+    ).toEqual(["Ready"]);
   });
 });

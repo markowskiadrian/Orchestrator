@@ -491,6 +491,12 @@ export function SettingsView({ state, nowMs, onUpdateSettings, onToggleWarmup }:
           <div className="settings-row">
             <div className="settings-row__info">
               <strong>{t.settings.warmupMode}</strong>
+              <span>
+                {t.settings.warmupModeSub}
+                {settings.refreshPolicy === "manual" && (settings.warmupMode === "afterFiveHourReset" || settings.warmupMode === "both")
+                  ? ` ${t.settings.warmupManualNote}`
+                  : ""}
+              </span>
             </div>
             <select
               value={settings.warmupMode}

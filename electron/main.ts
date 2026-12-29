@@ -27,13 +27,19 @@ import { fetchCodexUsage } from "./core/codex-usage";
 import { getMcpScriptPath } from "./core/hub-integrations";
 import { HubManager } from "./core/hub-manager";
 import { createEmptyHubState, type HubAgentSource, type HubAgentTarget, type HubMessage, type HubMessageKind, type HubTaskInput, type HubTaskRequest } from "./core/hub-types";
-import { orderWithJitterShuffle, runSequentiallyWithJitter } from "./core/jitter";
+import {
+  orderWithJitterShuffle,
+  runSequentiallyWithJitter,
+  WARMUP_JITTER_MAX_MS,
+  WARMUP_JITTER_MIN_MS
+} from "./core/jitter";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
   orderAccounts,
-  remainingPercent
+  remainingPercent,
+  selectAfterResetWarmupIds
 } from "./core/ordering";
 import {
   detectActiveIdentifier,
@@ -469,11 +475,15 @@ function scheduleDailyWarmup(): void {
     const dayKey = new Date().toISOString().slice(0, 10);
     if (lastDailyWarmupDay !== dayKey) {
       lastDailyWarmupDay = dayKey;
-      for (const account of [...accounts]) {
-        if (!account.warmupEnabled || !account.rawAuthJson) continue;
-        if (account.lastWarmupAt && Date.now() - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) continue;
-        await warmupSingleAccount(account.id);
-      }
+      const nowMs = Date.now();
+      const eligibleIds = accounts
+        .filter((account) => {
+          if (!account.warmupEnabled || !account.rawAuthJson) return false;
+          if (account.lastWarmupAt && nowMs - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) return false;
+          return true;
+        })
+        .map((account) => account.id);
+      await warmupAccountsWithJitter(eligibleIds);
     }
     scheduleDailyWarmup();
   }, delay);
@@ -757,19 +767,34 @@ async function warmupSingleAccount(accountId: string): Promise<void> {
   }
 }
 
+async function warmupAccountsWithJitter(ids: string[]): Promise<void> {
+  const idSet = new Set(ids);
+  const targets = orderWithJitterShuffle(
+    accounts.filter((a) => idSet.has(a.id) && a.warmupEnabled && Boolean(a.rawAuthJson)),
+    (a) => a.id === activeAccountId
+  );
+  if (targets.length === 0) return;
+
+  await runSequentiallyWithJitter(
+    targets,
+    async (target) => {
+      await warmupSingleAccount(target.id);
+    },
+    {
+      minMs: WARMUP_JITTER_MIN_MS,
+      maxMs: WARMUP_JITTER_MAX_MS,
+      shouldStop: () => isQuitting
+    }
+  );
+}
+
 async function evaluateAfterResetWarmup(accountIds?: string[]): Promise<void> {
   if (settings.warmupMode !== "afterFiveHourReset" && settings.warmupMode !== "both") return;
-  const filterSet = accountIds ? new Set(accountIds) : null;
-  const now = Date.now();
-
-  for (const account of [...accounts]) {
-    if (filterSet && !filterSet.has(account.id)) continue;
-    if (!account.warmupEnabled || !account.rawAuthJson) continue;
-    if (account.lastWarmupAt && now - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) continue;
-    if (account.cachedUsage?.primaryWindow?.usedPercent === 0) {
-      await warmupSingleAccount(account.id);
-    }
-  }
+  const eligibleIds = selectAfterResetWarmupIds(accounts, {
+    cooldownMs: WARMUP_COOLDOWN_MS,
+    filterIds: accountIds ?? null
+  });
+  await warmupAccountsWithJitter(eligibleIds);
 }
 
 async function startOAuth(options: {
@@ -1221,6 +1246,7 @@ function registerIpc(): void {
     errorMessage = null;
     await refreshAccounts(accounts.map((a) => a.id));
     scheduleNextReset();
+    await evaluateAfterResetWarmup();
   });
 
   ipcMain.handle("accounts:refresh-all", async () => {

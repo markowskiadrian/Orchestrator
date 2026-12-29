@@ -152,3 +152,27 @@ export function accountsNeedingStartupRefresh(
   }
   return result;
 }
+
+/** Returns linked accounts ready for post-reset warmup (enabled, cooldown elapsed, 5h window at 0% used). */
+export function selectAfterResetWarmupIds(
+  accounts: CodexAccount[],
+  options: {
+    cooldownMs: number;
+    filterIds?: string[] | null;
+    nowMs?: number;
+  }
+): string[] {
+  const { cooldownMs, filterIds = null, nowMs = Date.now() } = options;
+  const filterSet = filterIds ? new Set(filterIds) : null;
+
+  const result: string[] = [];
+  for (const account of accounts) {
+    if (filterSet && !filterSet.has(account.id)) continue;
+    if (!account.warmupEnabled || !account.rawAuthJson) continue;
+    if (account.lastWarmupAt && nowMs - Date.parse(account.lastWarmupAt) < cooldownMs) continue;
+    if (account.cachedUsage?.primaryWindow?.usedPercent === 0) {
+      result.push(account.id);
+    }
+  }
+  return result;
+}
