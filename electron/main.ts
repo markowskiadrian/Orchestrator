@@ -860,6 +860,8 @@ async function performCodexSwitch(accountId: string): Promise<void> {
     recomputeActive();
     const who = accountDisplayName(target, settings.maskEmails);
     setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
+    await refreshAccounts([accountId]);
+    scheduleNextReset();
   } catch (err) {
     setError(err instanceof Error ? err.message : String(err));
   }
@@ -1354,6 +1356,8 @@ function registerIpc(): void {
       recomputeActive();
       const who = accountDisplayName(target, settings.maskEmails);
       setStatus(isPl() ? `Przełączono na ${who}` : `Switched to ${who}`);
+      await refreshClaudeAccounts([accountId]);
+      scheduleNextReset();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
