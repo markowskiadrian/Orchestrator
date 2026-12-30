@@ -4,7 +4,10 @@ import {
   computeDaySlots,
   computeUpcomingSlots,
   formatPmsetDate,
-  nextWarmupSlot
+  mostRecentWarmupSlot,
+  nextWarmupSlot,
+  resolveWarmupTarget,
+  shouldHoldAwakeForSlot
 } from "../electron/core/warmup-wake";
 
 const hm = (d: Date) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -20,6 +23,37 @@ describe("warmup-wake", () => {
     const next = nextWarmupSlot(new Date(2026, 11, 29, 23, 0), 7, 15);
     expect(next.getDate()).toBe(30);
     expect(hm(next)).toBe("7:15");
+  });
+
+  it("finds the most recent slot, rolling back across midnight", () => {
+    expect(hm(mostRecentWarmupSlot(new Date(2026, 11, 30, 6, 15, 5), 6, 15))).toBe("6:15");
+    const prev = mostRecentWarmupSlot(new Date(2026, 11, 30, 0, 5), 6, 15);
+    expect(prev.getDate()).toBe(29);
+    expect(hm(prev)).toBe("21:15");
+  });
+
+  it("catches up a just-passed slot within grace window instead of skipping 5h", () => {
+    const lateWake = new Date(2026, 11, 30, 6, 15, 4);
+    const res = resolveWarmupTarget(lateWake, 6, 15, 0);
+    expect(res.dueNow).toBe(true);
+    expect(hm(res.slot)).toBe("6:15");
+
+    // Once that slot ran, it advances to the next 5h window.
+    const afterRun = resolveWarmupTarget(lateWake, 6, 15, res.slot.getTime());
+    expect(afterRun.dueNow).toBe(false);
+    expect(hm(afterRun.slot)).toBe("11:15");
+
+    // Past the 15-minute grace window it skips to the next slot.
+    const wayLate = new Date(2026, 11, 30, 6, 35);
+    const skipped = resolveWarmupTarget(wayLate, 6, 15, 0);
+    expect(skipped.dueNow).toBe(false);
+    expect(hm(skipped.slot)).toBe("11:15");
+  });
+
+  it("holds the Mac awake only when close to the next slot", () => {
+    const slot = new Date(2026, 11, 30, 6, 15, 0);
+    expect(shouldHoldAwakeForSlot(new Date(2026, 11, 30, 6, 13, 30), slot)).toBe(true);
+    expect(shouldHoldAwakeForSlot(new Date(2026, 11, 30, 6, 10, 0), slot)).toBe(false);
   });
 
   it("schedules wakes shortly before each upcoming slot", () => {

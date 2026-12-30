@@ -1,6 +1,6 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,7 +34,7 @@ import {
   WARMUP_JITTER_MIN_MS
 } from "./core/jitter";
 import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
-import { nextWarmupSlot, syncMacosWarmupWake } from "./core/warmup-wake";
+import { resolveWarmupTarget, shouldHoldAwakeForSlot, syncMacosWarmupWake } from "./core/warmup-wake";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
@@ -130,6 +130,53 @@ let forecastTimer: NodeJS.Timeout | null = null;
 let dailyWarmupTimer: NodeJS.Timeout | null = null;
 let widgetSaveTimer: NodeJS.Timeout | null = null;
 let lastWarmupSlotMs = 0;
+let dailyWarmupInProgress = false;
+let warmupPowerBlockerId: number | null = null;
+let warmupCaffeinateProc: ChildProcess | null = null;
+
+function acquireWarmupWakeLock(): void {
+  if (warmupPowerBlockerId === null) {
+    warmupPowerBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+  }
+  if (process.platform === "darwin" && !warmupCaffeinateProc) {
+    try {
+      // -s holds PreventSystemSleep on AC so a closed-lid wake stays up past Clamshell Sleep.
+      // -t 300 is a hard safety cap in case the process hangs or is terminated abnormally.
+      const proc = spawn("/usr/bin/caffeinate", ["-i", "-s", "-t", "300"], {
+        stdio: "ignore",
+        detached: false
+      });
+      proc.on("error", () => {
+        if (warmupCaffeinateProc === proc) warmupCaffeinateProc = null;
+      });
+      proc.on("exit", () => {
+        if (warmupCaffeinateProc === proc) warmupCaffeinateProc = null;
+      });
+      warmupCaffeinateProc = proc;
+    } catch {
+      /* fallback to Electron powerSaveBlocker */
+    }
+  }
+}
+
+function releaseWarmupWakeLock(): void {
+  if (warmupPowerBlockerId !== null) {
+    try {
+      powerSaveBlocker.stop(warmupPowerBlockerId);
+    } catch {
+      /* ignore */
+    }
+    warmupPowerBlockerId = null;
+  }
+  if (warmupCaffeinateProc) {
+    try {
+      warmupCaffeinateProc.kill();
+    } catch {
+      /* ignore */
+    }
+    warmupCaffeinateProc = null;
+  }
+}
 
 function dailyWarmupEnabled(): boolean {
   return settings.warmupMode === "dailyTime" || settings.warmupMode === "both";
@@ -476,26 +523,50 @@ function scheduleDailyWarmup(): void {
     clearTimeout(dailyWarmupTimer);
     dailyWarmupTimer = null;
   }
-  if (settings.warmupMode !== "dailyTime" && settings.warmupMode !== "both") return;
+  if (settings.warmupMode !== "dailyTime" && settings.warmupMode !== "both") {
+    if (!dailyWarmupInProgress) releaseWarmupWakeLock();
+    return;
+  }
+  if (dailyWarmupInProgress) return;
 
   const now = new Date();
-  const target = nextWarmupSlot(now, settings.dailyWarmupHour, settings.dailyWarmupMinute);
-  // Cap the delay so a timer paused by system sleep is re-evaluated against wall-clock time.
-  const delay = Math.min(60_000, Math.max(1000, target.getTime() - now.getTime()));
+  const { slot: target, dueNow } = resolveWarmupTarget(
+    now,
+    settings.dailyWarmupHour,
+    settings.dailyWarmupMinute,
+    lastWarmupSlotMs
+  );
   const targetMs = target.getTime();
 
+  // Hold PreventSystemSleep when waking before a slot or catching up right after it.
+  if (dueNow || shouldHoldAwakeForSlot(now, target)) {
+    acquireWarmupWakeLock();
+  } else {
+    releaseWarmupWakeLock();
+  }
+
+  // Cap the delay so a timer paused by system sleep is re-evaluated against wall-clock time.
+  const delay = dueNow ? 1000 : Math.min(60_000, Math.max(1000, targetMs - now.getTime()));
+
   dailyWarmupTimer = setTimeout(async () => {
-    if (Date.now() >= targetMs && lastWarmupSlotMs !== targetMs) {
+    const fireNow = Date.now();
+    if ((dueNow || fireNow >= targetMs) && lastWarmupSlotMs !== targetMs) {
       lastWarmupSlotMs = targetMs;
-      const nowMs = Date.now();
-      const eligibleIds = accounts
-        .filter((account) => {
-          if (!account.warmupEnabled || !account.rawAuthJson) return false;
-          if (account.lastWarmupAt && nowMs - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) return false;
-          return true;
-        })
-        .map((account) => account.id);
-      await warmupAccountsWithJitter(eligibleIds);
+      dailyWarmupInProgress = true;
+      acquireWarmupWakeLock();
+      try {
+        const eligibleIds = accounts
+          .filter((account) => {
+            if (!account.warmupEnabled || !account.rawAuthJson) return false;
+            if (account.lastWarmupAt && fireNow - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) return false;
+            return true;
+          })
+          .map((account) => account.id);
+        await warmupAccountsWithJitter(eligibleIds);
+      } finally {
+        dailyWarmupInProgress = false;
+        releaseWarmupWakeLock();
+      }
     }
     scheduleDailyWarmup();
   }, delay);
@@ -1825,6 +1896,7 @@ if (!gotLock) {
     if (resetTimer) clearTimeout(resetTimer);
     if (forecastTimer) clearInterval(forecastTimer);
     if (dailyWarmupTimer) clearTimeout(dailyWarmupTimer);
+    releaseWarmupWakeLock();
     if (statusTimer) clearTimeout(statusTimer);
     if (widgetSaveTimer) clearTimeout(widgetSaveTimer);
     void hubManager?.dispose();

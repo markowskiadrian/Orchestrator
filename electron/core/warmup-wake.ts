@@ -4,6 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 export const WINDOW_MS = 5 * 60 * 60_000;
 export const WAKE_LEAD_MS = 90_000;
 export const WAKE_HORIZON_DAYS = 7;
+export const CATCH_UP_GRACE_MS = 15 * 60_000;
+export const HOLD_AWAKE_LEAD_MS = WAKE_LEAD_MS + 30_000;
 
 /** Start times of consecutive 5h windows on one calendar day, beginning at the anchor time. */
 export function computeDaySlots(day: Date, anchorHour: number, anchorMinute: number): Date[] {
@@ -25,6 +27,53 @@ export function nextWarmupSlot(from: Date, anchorHour: number, anchorMinute: num
     if (hit) return hit;
   }
   throw new Error("no warmup slot found");
+}
+
+/** Most recent window start at or before `from`. */
+export function mostRecentWarmupSlot(from: Date, anchorHour: number, anchorMinute: number): Date {
+  const fromMs = from.getTime();
+  let best: Date | null = null;
+  for (let d = 0; d >= -2; d--) {
+    const day = new Date(from);
+    day.setDate(day.getDate() + d);
+    for (const s of computeDaySlots(day, anchorHour, anchorMinute)) {
+      if (s.getTime() <= fromMs && (!best || s.getTime() > best.getTime())) {
+        best = s;
+      }
+    }
+  }
+  if (!best) throw new Error("no previous warmup slot found");
+  return best;
+}
+
+/**
+ * Resolves the slot to target right now: returns the just-passed slot when still inside the
+ * catch-up grace window (so waking up slightly after the exact minute never skips a window),
+ * otherwise returns the next upcoming slot.
+ */
+export function resolveWarmupTarget(
+  from: Date,
+  anchorHour: number,
+  anchorMinute: number,
+  lastWarmupSlotMs: number,
+  graceMs: number = CATCH_UP_GRACE_MS
+): { slot: Date; dueNow: boolean } {
+  const prev = mostRecentWarmupSlot(from, anchorHour, anchorMinute);
+  const elapsed = from.getTime() - prev.getTime();
+  if (elapsed >= 0 && elapsed <= graceMs && prev.getTime() !== lastWarmupSlotMs) {
+    return { slot: prev, dueNow: true };
+  }
+  return { slot: nextWarmupSlot(from, anchorHour, anchorMinute), dueNow: false };
+}
+
+/** Returns true when the next scheduled slot is close enough that the Mac should stay awake. */
+export function shouldHoldAwakeForSlot(
+  from: Date,
+  slot: Date,
+  holdLeadMs: number = HOLD_AWAKE_LEAD_MS
+): boolean {
+  const remaining = slot.getTime() - from.getTime();
+  return remaining <= holdLeadMs;
 }
 
 /** Window starts from `from` over the next `days` days (inclusive of today's remaining slots). */
