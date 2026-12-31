@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { buildCliEnv, resolveCli } from "./cli-resolver";
@@ -16,6 +17,57 @@ export interface WarmupResult {
   succeeded: boolean;
   message: string;
   updatedAuthJson: string | null;
+}
+
+/**
+ * Waits until outbound TCP connectivity to chatgpt.com:443 succeeds after a system wake.
+ * Prevents immediate DNS/network failures while macOS Wi-Fi is still re-associating.
+ */
+export async function waitForNetworkReady(options: {
+  host?: string;
+  port?: number;
+  timeoutMs?: number;
+  probeTimeoutMs?: number;
+  retryDelayMs?: number;
+  shouldStop?: () => boolean;
+} = {}): Promise<boolean> {
+  const {
+    host = "chatgpt.com",
+    port = 443,
+    timeoutMs = 25_000,
+    probeTimeoutMs = 3_000,
+    retryDelayMs = 2_000,
+    shouldStop
+  } = options;
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (shouldStop?.()) return false;
+    const ok = await probeTcp(host, port, probeTimeoutMs);
+    if (ok) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || shouldStop?.()) return false;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(retryDelayMs, remaining)));
+  }
+  return false;
+}
+
+function probeTcp(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.createConnection({ host, port });
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.removeAllListeners();
+      try { socket.destroy(); } catch { /* ignore */ }
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
 }
 
 /**
@@ -183,18 +235,27 @@ function spawnCollect(
       stderr += chunk.toString("utf8");
     });
 
+    let killTimer: NodeJS.Timeout | null = null;
     const timer = setTimeout(() => {
       timedOut = true;
-      try { child.kill(); } catch { /* ignore */ }
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+      killTimer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      }, 5_000);
     }, timeoutMs);
 
-    child.once("error", (err) => {
+    const clearTimers = () => {
       clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+    };
+
+    child.once("error", (err) => {
+      clearTimers();
       reject(err);
     });
 
     child.once("exit", (code) => {
-      clearTimeout(timer);
+      clearTimers();
       resolve({ code: code ?? 1, stderr, timedOut });
     });
   });

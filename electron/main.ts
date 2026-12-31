@@ -29,18 +29,31 @@ import { HubManager } from "./core/hub-manager";
 import { createEmptyHubState, type HubAgentSource, type HubAgentTarget, type HubMessage, type HubMessageKind, type HubTaskInput, type HubTaskRequest } from "./core/hub-types";
 import {
   orderWithJitterShuffle,
+  randomJitterMs,
   runSequentiallyWithJitter,
   WARMUP_JITTER_MAX_MS,
   WARMUP_JITTER_MIN_MS
 } from "./core/jitter";
-import { runCodexOAuthLogin, runCodexWarmup } from "./core/oauth-warmup";
-import { resolveWarmupTarget, shouldHoldAwakeForSlot, syncMacosWarmupWake } from "./core/warmup-wake";
+import { runCodexOAuthLogin, runCodexWarmup, waitForNetworkReady } from "./core/oauth-warmup";
+import {
+  CATCH_UP_GRACE_MS,
+  computeWakePollDelayMs,
+  HOLD_AWAKE_LEAD_MS,
+  needsWarmupWakeSync,
+  resolveWarmupTarget,
+  shouldHoldAwakeForSlot,
+  syncMacosWarmupWake
+} from "./core/warmup-wake";
 import {
   accountsNeedingStartupRefresh,
   nextScheduledResetCheck,
   orderAccounts,
+  planScheduledWarmup,
   remainingPercent,
-  selectAfterResetWarmupIds
+  resolveUsageResetMs,
+  selectAfterResetWarmupIds,
+  WARMUP_IMMINENT_WAIT_MS,
+  warmupFollowupWaitUntilMs
 } from "./core/ordering";
 import {
   detectActiveIdentifier,
@@ -77,6 +90,13 @@ import {
 import { writeWidgetSnapshot } from "./core/widget-snapshot";
 
 const WARMUP_COOLDOWN_MS = 30 * 60_000;
+const WARMUP_USAGE_STALE_MS = 2 * 60_000;
+const WARMUP_SLOT_MAX_RETRIES = 2;
+const WARMUP_SLOT_RETRY_DELAY_MS = 60_000;
+const RESET_REFRESH_RETRY_DELAY_MS = 60_000;
+const CAFFEINATE_TIMEOUT_SEC = 900;
+const CAFFEINATE_RENEW_AFTER_MS = 5 * 60_000;
+const WARMUP_LOG_MAX_LINES = 250;
 const WIDGET_RELOAD_THROTTLE_MS = 5_000;
 const WIDGET_SIZES: Record<WidgetMode, { width: number; height: number }> = {
   minimal: { width: 228, height: 40 },
@@ -131,35 +151,96 @@ let dailyWarmupTimer: NodeJS.Timeout | null = null;
 let widgetSaveTimer: NodeJS.Timeout | null = null;
 let lastWarmupSlotMs = 0;
 let dailyWarmupInProgress = false;
+let dailyWarmupRetryTargetMs = 0;
+let dailyWarmupRetryCount = 0;
+let dailyWarmupRetryNotBeforeMs = 0;
+let resetCheckInProgress = false;
+let resetRetryNotBeforeMs = 0;
 let warmupPowerBlockerId: number | null = null;
 let warmupCaffeinateProc: ChildProcess | null = null;
+let warmupCaffeinateStartedAtMs = 0;
+const warmupWakeReasons = new Set<string>();
 
-function acquireWarmupWakeLock(): void {
-  if (warmupPowerBlockerId === null) {
-    warmupPowerBlockerId = powerSaveBlocker.start("prevent-app-suspension");
-  }
-  if (process.platform === "darwin" && !warmupCaffeinateProc) {
-    try {
-      // -s holds PreventSystemSleep on AC so a closed-lid wake stays up past Clamshell Sleep.
-      // -t 300 is a hard safety cap in case the process hangs or is terminated abnormally.
-      const proc = spawn("/usr/bin/caffeinate", ["-i", "-s", "-t", "300"], {
-        stdio: "ignore",
-        detached: false
-      });
-      proc.on("error", () => {
-        if (warmupCaffeinateProc === proc) warmupCaffeinateProc = null;
-      });
-      proc.on("exit", () => {
-        if (warmupCaffeinateProc === proc) warmupCaffeinateProc = null;
-      });
-      warmupCaffeinateProc = proc;
-    } catch {
-      /* fallback to Electron powerSaveBlocker */
-    }
+function getWarmupWakeStateFile(): string {
+  return path.join(app.getPath("userData"), "warmup-wake.json");
+}
+
+function logWarmupEvent(message: string): void {
+  try {
+    const file = path.join(app.getPath("userData"), "warmup.log");
+    const line = `${new Date().toISOString()} ${message}`;
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+    existing.push(line);
+    const trimmed = existing.length > WARMUP_LOG_MAX_LINES ? existing.slice(-WARMUP_LOG_MAX_LINES) : existing;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${trimmed.join("\n")}\n`, "utf8");
+  } catch {
+    /* diagnostic log is best-effort */
   }
 }
 
-function releaseWarmupWakeLock(): void {
+function spawnWarmupCaffeinate(): void {
+  if (process.platform !== "darwin") return;
+  try {
+    // -s holds PreventSystemSleep on AC so a closed-lid wake stays up past Clamshell Sleep.
+    // -w ties lifetime to this process; -t is a generous safety cap renewed across long batches.
+    const prev = warmupCaffeinateProc;
+    const proc = spawn(
+      "/usr/bin/caffeinate",
+      ["-i", "-s", "-t", String(CAFFEINATE_TIMEOUT_SEC), "-w", String(process.pid)],
+      {
+        stdio: "ignore",
+        detached: false
+      }
+    );
+    proc.on("error", () => {
+      if (warmupCaffeinateProc === proc) {
+        warmupCaffeinateProc = null;
+        warmupCaffeinateStartedAtMs = 0;
+      }
+    });
+    proc.on("exit", () => {
+      if (warmupCaffeinateProc === proc) {
+        warmupCaffeinateProc = null;
+        warmupCaffeinateStartedAtMs = 0;
+      }
+    });
+    warmupCaffeinateProc = proc;
+    warmupCaffeinateStartedAtMs = Date.now();
+    // Kill any older instance only after the replacement is spawned so there is zero gap.
+    if (prev && prev !== proc) {
+      try {
+        prev.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* fallback to Electron powerSaveBlocker */
+  }
+}
+
+function acquireWarmupWakeLock(reason: string): void {
+  warmupWakeReasons.add(reason);
+  if (warmupPowerBlockerId === null) {
+    warmupPowerBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+  }
+  if (
+    process.platform === "darwin" &&
+    (!warmupCaffeinateProc || Date.now() - warmupCaffeinateStartedAtMs >= CAFFEINATE_RENEW_AFTER_MS)
+  ) {
+    spawnWarmupCaffeinate();
+  }
+}
+
+function releaseWarmupWakeLock(reason?: string): void {
+  if (reason) {
+    warmupWakeReasons.delete(reason);
+  } else {
+    warmupWakeReasons.clear();
+  }
+  if (warmupWakeReasons.size > 0) return;
+
   if (warmupPowerBlockerId !== null) {
     try {
       powerSaveBlocker.stop(warmupPowerBlockerId);
@@ -175,6 +256,7 @@ function releaseWarmupWakeLock(): void {
       /* ignore */
     }
     warmupCaffeinateProc = null;
+    warmupCaffeinateStartedAtMs = 0;
   }
 }
 
@@ -182,14 +264,28 @@ function dailyWarmupEnabled(): boolean {
   return settings.warmupMode === "dailyTime" || settings.warmupMode === "both";
 }
 
+function afterResetWarmupEnabled(): boolean {
+  return settings.warmupMode === "afterFiveHourReset" || settings.warmupMode === "both";
+}
+
 function syncWarmupWake(force: boolean): void {
   void syncMacosWarmupWake(
     dailyWarmupEnabled(),
     settings.dailyWarmupHour,
     settings.dailyWarmupMinute,
-    path.join(app.getPath("userData"), "warmup-wake.json"),
+    getWarmupWakeStateFile(),
     force
   );
+}
+
+async function sleepInterruptible(ms: number): Promise<void> {
+  if (ms <= 0 || isQuitting) return;
+  const deadline = Date.now() + ms;
+  while (!isQuitting) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, remaining)));
+  }
 }
 let lastWidgetSnapshotHash = "";
 let lastWidgetReloadAtMs = 0;
@@ -499,23 +595,208 @@ function scheduleForecastRefresh(): void {
   }, FORECAST_REFRESH_INTERVAL_MS);
 }
 
+function isDailySlotImminent(now: Date = new Date()): boolean {
+  if (!dailyWarmupEnabled()) return false;
+  const { slot, dueNow } = resolveWarmupTarget(
+    now,
+    settings.dailyWarmupHour,
+    settings.dailyWarmupMinute,
+    lastWarmupSlotMs
+  );
+  return dueNow || shouldHoldAwakeForSlot(now, slot);
+}
+
 function scheduleNextReset(): void {
   if (resetTimer) {
     clearTimeout(resetTimer);
     resetTimer = null;
   }
-  const next = nextScheduledResetCheck(getAllResetCandidates(), settings.refreshPolicy);
-  if (!next) return;
+  if (resetCheckInProgress) return;
 
-  const delay = Math.min(24 * 60 * 60_000, Math.max(1000, Date.parse(next.date) - Date.now()));
+  const next = nextScheduledResetCheck(getAllResetCandidates(), settings.refreshPolicy);
+  if (!next) {
+    releaseWarmupWakeLock("reset-lead");
+    return;
+  }
+
+  const nowMs = Date.now();
+  const scheduledMs = Date.parse(next.date);
+  const targetMs = Math.max(scheduledMs, resetRetryNotBeforeMs);
+  const remainingMs = targetMs - nowMs;
+  const codexDue = next.accountIds.filter((id) => !id.startsWith("claude:"));
+
+  if (afterResetWarmupEnabled() && codexDue.length > 0 && remainingMs <= HOLD_AWAKE_LEAD_MS) {
+    acquireWarmupWakeLock("reset-lead");
+  } else {
+    releaseWarmupWakeLock("reset-lead");
+  }
+
+  const delay = computeWakePollDelayMs(remainingMs, remainingMs <= 0);
   const dueIds = next.accountIds;
+
   resetTimer = setTimeout(async () => {
+    if (isQuitting) return;
+    const fireNow = Date.now();
+    if (fireNow < targetMs) {
+      scheduleNextReset();
+      return;
+    }
+    if (dailyWarmupInProgress) {
+      // Daily warmup holds the lock and calls scheduleNextReset() when done.
+      resetTimer = setTimeout(() => scheduleNextReset(), 15_000);
+      return;
+    }
+
     const codexIds = dueIds.filter((id) => !id.startsWith("claude:"));
     const claudeIds = dueIds.filter((id) => id.startsWith("claude:")).map((id) => id.slice(7));
-    await Promise.all([refreshAccounts(codexIds), refreshClaudeAccounts(claudeIds)]);
-    await evaluateAfterResetWarmup(codexIds);
-    scheduleNextReset();
+    const deferCodexToDaily = codexIds.length > 0 && isDailySlotImminent(new Date(fireNow));
+    const effectiveCodexIds = deferCodexToDaily ? [] : codexIds;
+
+    if (effectiveCodexIds.length === 0 && claudeIds.length === 0) {
+      // Imminent daily warmup will refresh & warm all Codex accounts together in <=2 min.
+      resetTimer = setTimeout(() => scheduleNextReset(), 15_000);
+      return;
+    }
+
+    resetCheckInProgress = true;
+    const holdLock = afterResetWarmupEnabled() && effectiveCodexIds.length > 0;
+    if (holdLock) acquireWarmupWakeLock("reset-run");
+    releaseWarmupWakeLock("reset-lead");
+
+    try {
+      if (effectiveCodexIds.length > 0) {
+        const netOk = await waitForNetworkReady({ timeoutMs: 20_000, shouldStop: () => isQuitting });
+        if (!netOk) {
+          logWarmupEvent(`reset-check: network unavailable for ${effectiveCodexIds.length} account(s), retrying in 60s`);
+          resetRetryNotBeforeMs = Date.now() + RESET_REFRESH_RETRY_DELAY_MS;
+          return;
+        }
+      }
+
+      const [codexRefresh] = await Promise.all([
+        effectiveCodexIds.length > 0 ? refreshAccounts(effectiveCodexIds) : Promise.resolve({ succeededIds: [], failedIds: [] }),
+        claudeIds.length > 0 ? refreshClaudeAccounts(claudeIds) : Promise.resolve()
+      ]);
+
+      if (codexRefresh.failedIds.length > 0) {
+        logWarmupEvent(`reset-check: refresh failed for ${codexRefresh.failedIds.length} account(s), retrying in 60s`);
+        resetRetryNotBeforeMs = Date.now() + RESET_REFRESH_RETRY_DELAY_MS;
+      } else {
+        resetRetryNotBeforeMs = 0;
+      }
+
+      if (codexRefresh.succeededIds.length > 0) {
+        await evaluateAfterResetWarmup(codexRefresh.succeededIds);
+      }
+    } finally {
+      resetCheckInProgress = false;
+      if (holdLock) releaseWarmupWakeLock("reset-run");
+      scheduleNextReset();
+    }
   }, delay);
+}
+
+async function runDailyWarmupSlot(targetMs: number): Promise<boolean> {
+  const slotLabel = new Date(targetMs).toISOString();
+  logWarmupEvent(`daily-slot start target=${slotLabel}`);
+
+  const netOk = await waitForNetworkReady({ timeoutMs: 25_000, shouldStop: () => isQuitting });
+  if (!netOk) {
+    logWarmupEvent(`daily-slot aborted: network unavailable`);
+    return false;
+  }
+
+  // Refresh enabled accounts with missing, expired, or stale usage so resetAt is live before planning.
+  const nowMs = Date.now();
+  const refreshIds = accounts
+    .filter((account) => {
+      if (!account.warmupEnabled || !account.rawAuthJson) return false;
+      if (!account.cachedUsage) return true;
+      const fetchedMs = Date.parse(account.cachedUsage.fetchedAt);
+      if (!Number.isFinite(fetchedMs) || nowMs - fetchedMs >= WARMUP_USAGE_STALE_MS) return true;
+      const resetMs = resolveUsageResetMs(account.cachedUsage, "primary");
+      return resetMs !== null && resetMs <= nowMs;
+    })
+    .map((account) => account.id);
+
+  let refreshFailed = false;
+  if (refreshIds.length > 0) {
+    const refreshRes = await refreshAccounts(refreshIds);
+    if (refreshRes.failedIds.length > 0) {
+      refreshFailed = true;
+      logWarmupEvent(`daily-slot pre-refresh failed for ${refreshRes.failedIds.length}/${refreshIds.length} account(s)`);
+    }
+  }
+
+  if (isQuitting) return false;
+
+  const plan = planScheduledWarmup(accounts, {
+    cooldownMs: WARMUP_COOLDOWN_MS,
+    nowMs: Date.now(),
+    activeAccountId,
+    imminentWaitMs: WARMUP_IMMINENT_WAIT_MS
+  });
+
+  logWarmupEvent(
+    `daily-slot plan ready=${plan.ready.length} wait=${plan.wait.length}` +
+      (plan.wait.length > 0
+        ? ` waits=[${plan.wait.map((w) => `${accountDisplayName(w.account, true)}@${new Date(w.waitUntilMs).toISOString()}`).join(",")}]`
+        : "")
+  );
+
+  let allSucceeded = !refreshFailed;
+  let lastActionCompletedAtMs = 0;
+
+  if (plan.ready.length > 0) {
+    await runSequentiallyWithJitter(
+      plan.ready,
+      async (target) => {
+        acquireWarmupWakeLock("daily-run");
+        const ok = await warmupSingleAccount(target.id, { maxAttempts: 3, verifyWindow: true });
+        if (!ok) allSucceeded = false;
+        lastActionCompletedAtMs = Date.now();
+      },
+      {
+        minMs: WARMUP_JITTER_MIN_MS,
+        maxMs: WARMUP_JITTER_MAX_MS,
+        shouldStop: () => isQuitting
+      }
+    );
+  }
+
+  for (let i = 0; i < plan.wait.length; i += 1) {
+    if (isQuitting) {
+      allSucceeded = false;
+      break;
+    }
+    const item = plan.wait[i];
+    acquireWarmupWakeLock("daily-run");
+
+    const minNextMs =
+      lastActionCompletedAtMs > 0
+        ? lastActionCompletedAtMs + randomJitterMs(WARMUP_JITTER_MIN_MS, WARMUP_JITTER_MAX_MS)
+        : 0;
+    const wakeAtMs = Math.max(item.waitUntilMs, minNextMs);
+    const waitMs = wakeAtMs - Date.now();
+    if (waitMs > 0) {
+      logWarmupEvent(
+        `daily-slot waiting ${Math.round(waitMs / 1000)}s for ${accountDisplayName(item.account, true)} reset`
+      );
+      await sleepInterruptible(waitMs);
+    }
+    if (isQuitting) {
+      allSucceeded = false;
+      break;
+    }
+
+    acquireWarmupWakeLock("daily-run");
+    const ok = await warmupSingleAccount(item.account.id, { maxAttempts: 3, verifyWindow: true });
+    if (!ok) allSucceeded = false;
+    lastActionCompletedAtMs = Date.now();
+  }
+
+  logWarmupEvent(`daily-slot done target=${slotLabel} ok=${allSucceeded}`);
+  return allSucceeded;
 }
 
 function scheduleDailyWarmup(): void {
@@ -523,8 +804,9 @@ function scheduleDailyWarmup(): void {
     clearTimeout(dailyWarmupTimer);
     dailyWarmupTimer = null;
   }
-  if (settings.warmupMode !== "dailyTime" && settings.warmupMode !== "both") {
-    if (!dailyWarmupInProgress) releaseWarmupWakeLock();
+  if (!dailyWarmupEnabled()) {
+    releaseWarmupWakeLock("daily-lead");
+    if (!dailyWarmupInProgress) releaseWarmupWakeLock("daily-run");
     return;
   }
   if (dailyWarmupInProgress) return;
@@ -537,35 +819,49 @@ function scheduleDailyWarmup(): void {
     lastWarmupSlotMs
   );
   const targetMs = target.getTime();
+  const retryDelayMs =
+    dailyWarmupRetryTargetMs === targetMs && dailyWarmupRetryNotBeforeMs > now.getTime()
+      ? dailyWarmupRetryNotBeforeMs - now.getTime()
+      : 0;
 
-  // Hold PreventSystemSleep when waking before a slot or catching up right after it.
+  // Hold PreventSystemSleep when waking before a slot, retrying, or catching up right after it.
   if (dueNow || shouldHoldAwakeForSlot(now, target)) {
-    acquireWarmupWakeLock();
+    acquireWarmupWakeLock("daily-lead");
   } else {
-    releaseWarmupWakeLock();
+    releaseWarmupWakeLock("daily-lead");
   }
 
-  // Cap the delay so a timer paused by system sleep is re-evaluated against wall-clock time.
-  const delay = dueNow ? 1000 : Math.min(60_000, Math.max(1000, targetMs - now.getTime()));
+  const effectiveRemainingMs = dueNow ? retryDelayMs : targetMs - now.getTime();
+  const delay = computeWakePollDelayMs(effectiveRemainingMs, dueNow && retryDelayMs <= 0);
 
   dailyWarmupTimer = setTimeout(async () => {
+    if (isQuitting) return;
     const fireNow = Date.now();
-    if ((dueNow || fireNow >= targetMs) && lastWarmupSlotMs !== targetMs) {
-      lastWarmupSlotMs = targetMs;
+    const retryReady = dailyWarmupRetryTargetMs !== targetMs || fireNow >= dailyWarmupRetryNotBeforeMs;
+    if ((dueNow || fireNow >= targetMs) && lastWarmupSlotMs !== targetMs && retryReady) {
       dailyWarmupInProgress = true;
-      acquireWarmupWakeLock();
+      acquireWarmupWakeLock("daily-run");
+      releaseWarmupWakeLock("daily-lead");
       try {
-        const eligibleIds = accounts
-          .filter((account) => {
-            if (!account.warmupEnabled || !account.rawAuthJson) return false;
-            if (account.lastWarmupAt && fireNow - Date.parse(account.lastWarmupAt) < WARMUP_COOLDOWN_MS) return false;
-            return true;
-          })
-          .map((account) => account.id);
-        await warmupAccountsWithJitter(eligibleIds);
+        const allSucceeded = await runDailyWarmupSlot(targetMs);
+        const withinGrace = Date.now() - targetMs <= CATCH_UP_GRACE_MS;
+        if (allSucceeded || !withinGrace || dailyWarmupRetryCount >= WARMUP_SLOT_MAX_RETRIES) {
+          lastWarmupSlotMs = targetMs;
+          dailyWarmupRetryTargetMs = 0;
+          dailyWarmupRetryCount = 0;
+          dailyWarmupRetryNotBeforeMs = 0;
+        } else {
+          dailyWarmupRetryTargetMs = targetMs;
+          dailyWarmupRetryCount += 1;
+          dailyWarmupRetryNotBeforeMs = Date.now() + WARMUP_SLOT_RETRY_DELAY_MS;
+          logWarmupEvent(
+            `daily-slot scheduling retry ${dailyWarmupRetryCount}/${WARMUP_SLOT_MAX_RETRIES} in 60s`
+          );
+        }
       } finally {
         dailyWarmupInProgress = false;
-        releaseWarmupWakeLock();
+        releaseWarmupWakeLock("daily-run");
+        scheduleNextReset();
       }
     }
     scheduleDailyWarmup();
@@ -658,18 +954,20 @@ function installUpdate(): void {
   }
 }
 
-async function refreshAccounts(ids: string[]): Promise<void> {
+async function refreshAccounts(ids: string[]): Promise<{ succeededIds: string[]; failedIds: string[] }> {
   const idSet = new Set(ids);
   const targets = orderWithJitterShuffle(
     accounts.filter((a) => idSet.has(a.id) && Boolean(a.rawAuthJson)),
     (a) => a.id === activeAccountId
   );
-  if (targets.length === 0) return;
+  if (targets.length === 0) return { succeededIds: [], failedIds: [] };
 
   for (const t of targets) refreshingAccountIds.add(t.id);
   emitState();
 
   let changed = false;
+  const succeededIds: string[] = [];
+  const failedIds: string[] = [];
   await runSequentiallyWithJitter(
     targets,
     async (target) => {
@@ -688,7 +986,9 @@ async function refreshAccounts(ids: string[]): Promise<void> {
           }
           changed = true;
         }
+        succeededIds.push(target.id);
       } catch (err) {
+        failedIds.push(target.id);
         if (targets.length === 1) {
           errorMessage = err instanceof Error ? err.message : String(err);
         }
@@ -703,6 +1003,7 @@ async function refreshAccounts(ids: string[]): Promise<void> {
   for (const t of targets) refreshingAccountIds.delete(t.id);
   if (changed) persistVault();
   emitState();
+  return { succeededIds, failedIds };
 }
 
 async function refreshClaudeAccounts(ids: string[]): Promise<void> {
@@ -816,52 +1117,126 @@ async function refreshStartupNeeded(): Promise<void> {
   await evaluateAfterResetWarmup();
 }
 
-async function warmupSingleAccount(accountId: string): Promise<void> {
-  if (warmingAccountIds.has(accountId)) return;
-  const target = accounts.find((a) => a.id === accountId);
-  if (!target || !target.rawAuthJson) return;
+async function warmupSingleAccount(
+  accountId: string,
+  options: { maxAttempts?: number; verifyWindow?: boolean } = {}
+): Promise<boolean> {
+  const { maxAttempts = 1, verifyWindow = false } = options;
+  if (warmingAccountIds.has(accountId)) return false;
+  const initialTarget = accounts.find((a) => a.id === accountId);
+  if (!initialTarget || !initialTarget.rawAuthJson) return false;
 
   warmingAccountIds.add(accountId);
   emitState();
 
-  const result = await runCodexWarmup(target);
-  const idx = accounts.findIndex((a) => a.id === accountId);
-  if (idx !== -1) {
-    accounts[idx] = {
-      ...accounts[idx],
-      lastWarmupAt: new Date().toISOString(),
-      lastWarmupStatus: result.message,
-      rawAuthJson: result.updatedAuthJson ?? accounts[idx].rawAuthJson
-    };
-    if (result.updatedAuthJson && activeAccountId === accountId) {
-      writeFileSecureAtomic(getCodexAuthPath(), result.updatedAuthJson);
+  const display = accountDisplayName(initialTarget, settings.maskEmails);
+  const logLabel = accountDisplayName(initialTarget, true);
+  let lastMessage = "";
+  let succeeded = false;
+
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (isQuitting) break;
+      const target = accounts.find((a) => a.id === accountId);
+      if (!target || !target.rawAuthJson) break;
+
+      const result = await runCodexWarmup(target);
+      lastMessage = result.message;
+
+      const idx = accounts.findIndex((a) => a.id === accountId);
+      if (idx !== -1) {
+        accounts[idx] = {
+          ...accounts[idx],
+          // Only record lastWarmupAt on success so failed attempts never poison cooldown.
+          lastWarmupAt: result.succeeded ? new Date().toISOString() : accounts[idx].lastWarmupAt,
+          lastWarmupStatus: result.message,
+          rawAuthJson: result.updatedAuthJson ?? accounts[idx].rawAuthJson
+        };
+        if (result.updatedAuthJson && activeAccountId === accountId) {
+          writeFileSecureAtomic(getCodexAuthPath(), result.updatedAuthJson);
+        }
+        persistVault();
+      }
+
+      if (result.succeeded) {
+        succeeded = true;
+        await refreshAccounts([accountId]);
+
+        if (verifyWindow && !isQuitting) {
+          const refreshed = accounts.find((a) => a.id === accountId);
+          const followupUntilMs = warmupFollowupWaitUntilMs(refreshed?.cachedUsage ?? null);
+          if (followupUntilMs !== null) {
+            const waitMs = Math.max(0, followupUntilMs - Date.now());
+            logWarmupEvent(`warmup followup for ${logLabel}: old window ends in ${Math.round(waitMs / 1000)}s`);
+            await sleepInterruptible(waitMs);
+            if (!isQuitting) {
+              const latest = accounts.find((a) => a.id === accountId);
+              if (latest && latest.rawAuthJson) {
+                const followRes = await runCodexWarmup(latest);
+                const latestIdx = accounts.findIndex((a) => a.id === accountId);
+                if (latestIdx !== -1) {
+                  accounts[latestIdx] = {
+                    ...accounts[latestIdx],
+                    lastWarmupAt: followRes.succeeded ? new Date().toISOString() : accounts[latestIdx].lastWarmupAt,
+                    lastWarmupStatus: followRes.message,
+                    rawAuthJson: followRes.updatedAuthJson ?? accounts[latestIdx].rawAuthJson
+                  };
+                  if (followRes.updatedAuthJson && activeAccountId === accountId) {
+                    writeFileSecureAtomic(getCodexAuthPath(), followRes.updatedAuthJson);
+                  }
+                  persistVault();
+                }
+                if (followRes.succeeded) {
+                  await refreshAccounts([accountId]);
+                } else {
+                  succeeded = false;
+                  lastMessage = followRes.message;
+                }
+              }
+            }
+          }
+        }
+
+        const verifiedReset = accounts.find((a) => a.id === accountId)?.cachedUsage?.primaryWindow?.resetAt ?? "unknown";
+        logWarmupEvent(`warmup ok ${logLabel} attempt=${attempt}/${maxAttempts} resetAt=${verifiedReset}`);
+        break;
+      }
+
+      logWarmupEvent(`warmup fail ${logLabel} attempt=${attempt}/${maxAttempts}: ${result.message}`);
+      if (attempt < maxAttempts && !isQuitting) {
+        await sleepInterruptible(attempt * 4_000);
+      }
     }
-    persistVault();
+  } finally {
+    warmingAccountIds.delete(accountId);
   }
 
-  warmingAccountIds.delete(accountId);
-  const display = accountDisplayName(target, settings.maskEmails);
-  if (result.succeeded) {
+  if (succeeded) {
     setStatus(isPl() ? `Rozgrzano: ${display}` : `Warmed up: ${display}`);
-    await refreshAccounts([accountId]);
     scheduleNextReset();
-  } else {
-    setError(`${display}: ${result.message}`);
+  } else if (lastMessage) {
+    setError(`${display}: ${lastMessage}`);
   }
+  return succeeded;
 }
 
-async function warmupAccountsWithJitter(ids: string[]): Promise<void> {
+async function warmupAccountsWithJitter(
+  ids: string[],
+  options: { maxAttempts?: number; verifyWindow?: boolean } = {}
+): Promise<boolean> {
   const idSet = new Set(ids);
   const targets = orderWithJitterShuffle(
     accounts.filter((a) => idSet.has(a.id) && a.warmupEnabled && Boolean(a.rawAuthJson)),
     (a) => a.id === activeAccountId
   );
-  if (targets.length === 0) return;
+  if (targets.length === 0) return true;
 
+  let allSucceeded = true;
   await runSequentiallyWithJitter(
     targets,
     async (target) => {
-      await warmupSingleAccount(target.id);
+      const ok = await warmupSingleAccount(target.id, options);
+      if (!ok) allSucceeded = false;
     },
     {
       minMs: WARMUP_JITTER_MIN_MS,
@@ -869,15 +1244,22 @@ async function warmupAccountsWithJitter(ids: string[]): Promise<void> {
       shouldStop: () => isQuitting
     }
   );
+  return allSucceeded;
 }
 
 async function evaluateAfterResetWarmup(accountIds?: string[]): Promise<void> {
-  if (settings.warmupMode !== "afterFiveHourReset" && settings.warmupMode !== "both") return;
+  if (!afterResetWarmupEnabled()) return;
   const eligibleIds = selectAfterResetWarmupIds(accounts, {
     cooldownMs: WARMUP_COOLDOWN_MS,
     filterIds: accountIds ?? null
   });
-  await warmupAccountsWithJitter(eligibleIds);
+  if (eligibleIds.length === 0) return;
+  acquireWarmupWakeLock("after-reset-warmup");
+  try {
+    await warmupAccountsWithJitter(eligibleIds, { maxAttempts: 3, verifyWindow: true });
+  } finally {
+    releaseWarmupWakeLock("after-reset-warmup");
+  }
 }
 
 async function startOAuth(options: {
@@ -1630,7 +2012,11 @@ function registerIpc(): void {
       settings.dailyWarmupHour !== prevHour ||
       settings.dailyWarmupMinute !== prevMin
     ) {
+      dailyWarmupRetryTargetMs = 0;
+      dailyWarmupRetryCount = 0;
+      dailyWarmupRetryNotBeforeMs = 0;
       scheduleDailyWarmup();
+      scheduleNextReset();
       syncWarmupWake(true);
     }
     if (settings.theme !== prevTheme) applyWindowThemeOverlay();
@@ -1876,7 +2262,25 @@ if (!gotLock) {
 
     scheduleDailyWarmup();
     syncWarmupWake(false);
-    powerMonitor.on("resume", () => scheduleDailyWarmup());
+    powerMonitor.on("resume", () => {
+      logWarmupEvent("powerMonitor: resume");
+      scheduleDailyWarmup();
+      scheduleNextReset();
+    });
+    powerMonitor.on("unlock-screen", () => {
+      scheduleDailyWarmup();
+      scheduleNextReset();
+      if (
+        needsWarmupWakeSync(
+          dailyWarmupEnabled(),
+          settings.dailyWarmupHour,
+          settings.dailyWarmupMinute,
+          getWarmupWakeStateFile()
+        )
+      ) {
+        syncWarmupWake(false);
+      }
+    });
     scheduleForecastRefresh();
     void refreshStartupNeeded();
     if (settings.usageAnalyticsEnabled) {

@@ -1,8 +1,15 @@
+import { orderWithJitterShuffle } from "./jitter";
 import type { AccountSortMode, CodexAccount, CodexUsageSnapshot, RefreshPolicy, ScheduledCheckInfo } from "./types";
 
 const RESET_BUFFER_MS = 10_000;
 const GROUP_WINDOW_MS = 15_000;
 const ACTIVE_STALE_MS = 5 * 60_000;
+
+export const WARMUP_RESET_SETTLE_MS = 3_000;
+export const WARMUP_IMMINENT_WAIT_MS = 5 * 60_000;
+export const WARMUP_WINDOW_MATCH_TOLERANCE_MS = 120_000;
+export const WARMUP_CLOCK_TICKING_MARGIN_SEC = 30;
+export const WARMUP_FOLLOWUP_WINDOW_MS = 2 * 60_000;
 
 export interface SortableQuotaItem {
   id: string;
@@ -95,7 +102,7 @@ export function nextScheduledResetCheck(
     const resets = [
       resolveUsageResetMs(account.cachedUsage, "primary"),
       resolveUsageResetMs(account.cachedUsage, "secondary")
-    ].filter((ms): ms is number => ms !== null && ms > nowMs - 60_000 && fetchedMs < ms);
+    ].filter((ms): ms is number => ms !== null && fetchedMs < ms);
 
     if (resets.length === 0) continue;
     const earliest = Math.min(...resets);
@@ -153,7 +160,182 @@ export function accountsNeedingStartupRefresh(
   return result;
 }
 
-/** Returns linked accounts ready for post-reset warmup (enabled, cooldown elapsed, 5h window at 0% used). */
+export type AccountWarmupDecision =
+  | { status: "skip" }
+  | { status: "active"; resetAtMs: number | null }
+  | { status: "wait"; waitUntilMs: number; resetAtMs: number }
+  | { status: "ready" };
+
+export interface EvaluateWarmupOptions {
+  cooldownMs: number;
+  nowMs?: number;
+  imminentWaitMs?: number;
+  settleBufferMs?: number;
+}
+
+/**
+ * Determines whether an account needs a warmup prompt right now, should wait briefly
+ * for an imminent 5h window reset, or already has an active 5h window counting down.
+ */
+export function evaluateAccountWarmup(
+  account: CodexAccount,
+  options: EvaluateWarmupOptions
+): AccountWarmupDecision {
+  const {
+    cooldownMs,
+    nowMs = Date.now(),
+    imminentWaitMs = 0,
+    settleBufferMs = WARMUP_RESET_SETTLE_MS
+  } = options;
+
+  if (!account.warmupEnabled || !account.rawAuthJson) {
+    return { status: "skip" };
+  }
+
+  const lastWarmupMs = account.lastWarmupAt ? Date.parse(account.lastWarmupAt) : NaN;
+  const inCooldown = Number.isFinite(lastWarmupMs) && cooldownMs > 0 && nowMs - lastWarmupMs < cooldownMs;
+  const usage = account.cachedUsage;
+  const pw = usage?.primaryWindow ?? null;
+
+  if (!usage || !pw) {
+    return inCooldown ? { status: "active", resetAtMs: null } : { status: "ready" };
+  }
+
+  const resetMs = resolveUsageResetMs(usage, "primary");
+  const windowSec = pw.limitWindowSeconds > 0 ? pw.limitWindowSeconds : 18_000;
+  const windowMs = windowSec * 1000;
+
+  // Cached 5h window has already expired -> ready to warm unless we already warmed after that reset.
+  if (resetMs !== null && resetMs <= nowMs) {
+    if (inCooldown && Number.isFinite(lastWarmupMs) && lastWarmupMs >= resetMs) {
+      return { status: "active", resetAtMs: resetMs };
+    }
+    return { status: "ready" };
+  }
+
+  if (resetMs !== null && resetMs > nowMs) {
+    const fetchedMs = Date.parse(usage.fetchedAt);
+    const warmedThisWindow =
+      Number.isFinite(lastWarmupMs) &&
+      lastWarmupMs >= resetMs - windowMs - WARMUP_WINDOW_MATCH_TOLERANCE_MS &&
+      lastWarmupMs <= resetMs;
+    const clockTickingByResetAfter =
+      pw.resetAfterSeconds !== null &&
+      pw.resetAfterSeconds > 0 &&
+      pw.resetAfterSeconds < windowSec - WARMUP_CLOCK_TICKING_MARGIN_SEC;
+    const clockTickingByResetAt =
+      pw.resetAfterSeconds === null &&
+      Number.isFinite(fetchedMs) &&
+      resetMs - fetchedMs < windowMs - WARMUP_CLOCK_TICKING_MARGIN_SEC * 1000;
+    const windowIsActive = pw.usedPercent > 0 || warmedThisWindow || clockTickingByResetAfter || clockTickingByResetAt;
+
+    if (!windowIsActive) {
+      return inCooldown ? { status: "active", resetAtMs: resetMs } : { status: "ready" };
+    }
+
+    if (imminentWaitMs > 0 && resetMs - nowMs <= imminentWaitMs) {
+      return {
+        status: "wait",
+        waitUntilMs: resetMs + settleBufferMs,
+        resetAtMs: resetMs
+      };
+    }
+
+    return { status: "active", resetAtMs: resetMs };
+  }
+
+  if (pw.usedPercent > 0 || inCooldown) {
+    return { status: "active", resetAtMs: null };
+  }
+  return { status: "ready" };
+}
+
+export interface PlannedWarmupWait {
+  account: CodexAccount;
+  waitUntilMs: number;
+  resetAtMs: number;
+}
+
+export interface ScheduledWarmupPlan {
+  ready: CodexAccount[];
+  wait: PlannedWarmupWait[];
+}
+
+/**
+ * Splits enabled accounts into immediately ready accounts (shuffled with active first)
+ * and accounts whose 5h window expires within `imminentWaitMs` (sorted earliest reset first).
+ * Accounts already inside a healthy 5h window beyond `imminentWaitMs` are skipped.
+ */
+export function planScheduledWarmup(
+  accounts: CodexAccount[],
+  options: {
+    cooldownMs: number;
+    nowMs?: number;
+    activeAccountId?: string | null;
+    imminentWaitMs?: number;
+    settleBufferMs?: number;
+    filterIds?: string[] | null;
+    rand?: () => number;
+  }
+): ScheduledWarmupPlan {
+  const {
+    cooldownMs,
+    nowMs = Date.now(),
+    activeAccountId = null,
+    imminentWaitMs = WARMUP_IMMINENT_WAIT_MS,
+    settleBufferMs = WARMUP_RESET_SETTLE_MS,
+    filterIds = null,
+    rand = Math.random
+  } = options;
+  const filterSet = filterIds ? new Set(filterIds) : null;
+
+  const readyPool: CodexAccount[] = [];
+  const wait: PlannedWarmupWait[] = [];
+
+  for (const account of accounts) {
+    if (filterSet && !filterSet.has(account.id)) continue;
+    const decision = evaluateAccountWarmup(account, {
+      cooldownMs,
+      nowMs,
+      imminentWaitMs,
+      settleBufferMs
+    });
+    if (decision.status === "ready") {
+      readyPool.push(account);
+    } else if (decision.status === "wait") {
+      wait.push({
+        account,
+        waitUntilMs: decision.waitUntilMs,
+        resetAtMs: decision.resetAtMs
+      });
+    }
+  }
+
+  const ready = orderWithJitterShuffle(readyPool, (a) => a.id === activeAccountId, rand);
+  wait.sort((a, b) => a.waitUntilMs - b.waitUntilMs);
+  return { ready, wait };
+}
+
+/**
+ * After a successful warmup + usage refresh, detects whether the prompt landed just
+ * before the previous 5h window closed (e.g. clock skew). Returns the timestamp to wait
+ * for before sending one follow-up warmup, or null if the new 5h window is confirmed.
+ */
+export function warmupFollowupWaitUntilMs(
+  usage: CodexUsageSnapshot | null,
+  nowMs: number = Date.now(),
+  settleBufferMs: number = WARMUP_RESET_SETTLE_MS
+): number | null {
+  const resetMs = resolveUsageResetMs(usage, "primary");
+  if (resetMs === null) return null;
+  const remaining = resetMs - nowMs;
+  if (remaining > 0 && remaining <= WARMUP_FOLLOWUP_WINDOW_MS) {
+    return resetMs + settleBufferMs;
+  }
+  return null;
+}
+
+/** Returns linked accounts ready for post-reset warmup (enabled, idle/reset, not already active in a 5h window). */
 export function selectAfterResetWarmupIds(
   accounts: CodexAccount[],
   options: {
@@ -168,9 +350,13 @@ export function selectAfterResetWarmupIds(
   const result: string[] = [];
   for (const account of accounts) {
     if (filterSet && !filterSet.has(account.id)) continue;
-    if (!account.warmupEnabled || !account.rawAuthJson) continue;
-    if (account.lastWarmupAt && nowMs - Date.parse(account.lastWarmupAt) < cooldownMs) continue;
-    if (account.cachedUsage?.primaryWindow?.usedPercent === 0) {
+    if (!account.cachedUsage?.primaryWindow) continue;
+    const decision = evaluateAccountWarmup(account, {
+      cooldownMs,
+      nowMs,
+      imminentWaitMs: 0
+    });
+    if (decision.status === "ready") {
       result.push(account.id);
     }
   }

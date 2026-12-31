@@ -3,12 +3,17 @@ import {
   buildWakeScript,
   computeDaySlots,
   computeUpcomingSlots,
+  computeWakePollDelayMs,
   formatPmsetDate,
   mostRecentWarmupSlot,
+  needsWarmupWakeSync,
   nextWarmupSlot,
   resolveWarmupTarget,
   shouldHoldAwakeForSlot
 } from "../electron/core/warmup-wake";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const hm = (d: Date) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 
@@ -67,5 +72,40 @@ describe("warmup-wake", () => {
     const s = buildWakeScript(["12/29/26 17:13:30"], ["12/30/26 07:13:30"]);
     expect(s).toContain('pmset schedule cancel wake "12/29/26 17:13:30"');
     expect(s).toContain('pmset schedule wake "12/30/26 07:13:30"');
+  });
+
+  it("polls fast (<=10s) when within 5 minutes of a slot so DarkWake grabs caffeinate before sleep", () => {
+    expect(computeWakePollDelayMs(10 * 60_000, false)).toBe(60_000);
+    expect(computeWakePollDelayMs(4 * 60_000, false)).toBe(10_000);
+    expect(computeWakePollDelayMs(3_500, false)).toBe(3_500);
+    expect(computeWakePollDelayMs(500, false)).toBe(1_000);
+    expect(computeWakePollDelayMs(30_000, true)).toBe(1_000);
+  });
+
+  it("detects when saved pmset wake coverage is missing, stale, or mismatched", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orchestrator-wake-test-"));
+    const stateFile = path.join(dir, "warmup-wake.json");
+    const nowMs = Date.UTC(2026, 11, 30, 10, 0, 0);
+
+    try {
+      expect(needsWarmupWakeSync(true, 6, 15, stateFile, nowMs)).toBe(true);
+      expect(needsWarmupWakeSync(false, 6, 15, stateFile, nowMs)).toBe(false);
+
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({ dates: ["12/31/26 06:13:30"], anchor: "6:15", until: nowMs + 4 * 24 * 60 * 60_000 })
+      );
+      expect(needsWarmupWakeSync(true, 6, 15, stateFile, nowMs)).toBe(false);
+      expect(needsWarmupWakeSync(true, 7, 0, stateFile, nowMs)).toBe(true);
+      expect(needsWarmupWakeSync(false, 6, 15, stateFile, nowMs)).toBe(true);
+
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({ dates: ["12/31/26 06:13:30"], anchor: "6:15", until: nowMs + 24 * 60 * 60_000 })
+      );
+      expect(needsWarmupWakeSync(true, 6, 15, stateFile, nowMs)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

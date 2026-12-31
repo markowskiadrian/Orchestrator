@@ -6,6 +6,9 @@ export const WAKE_LEAD_MS = 90_000;
 export const WAKE_HORIZON_DAYS = 7;
 export const CATCH_UP_GRACE_MS = 15 * 60_000;
 export const HOLD_AWAKE_LEAD_MS = WAKE_LEAD_MS + 30_000;
+export const POLL_FAST_THRESHOLD_MS = 5 * 60_000;
+export const POLL_FAST_INTERVAL_MS = 10_000;
+export const POLL_NORMAL_INTERVAL_MS = 60_000;
 
 /** Start times of consecutive 5h windows on one calendar day, beginning at the anchor time. */
 export function computeDaySlots(day: Date, anchorHour: number, anchorMinute: number): Date[] {
@@ -76,6 +79,19 @@ export function shouldHoldAwakeForSlot(
   return remaining <= holdLeadMs;
 }
 
+/**
+ * Computes a wall-clock-safe poll delay. Polls every <=10s within 5 minutes of a target
+ * so a DarkWake without a powerMonitor resume event still acquires caffeinate before macOS sleeps.
+ */
+export function computeWakePollDelayMs(remainingMs: number, dueNow: boolean = false): number {
+  if (dueNow) return 1_000;
+  const clamped = Math.max(1_000, remainingMs);
+  if (clamped <= POLL_FAST_THRESHOLD_MS) {
+    return Math.min(POLL_FAST_INTERVAL_MS, clamped);
+  }
+  return Math.min(POLL_NORMAL_INTERVAL_MS, clamped);
+}
+
 /** Window starts from `from` over the next `days` days (inclusive of today's remaining slots). */
 export function computeUpcomingSlots(from: Date, anchorHour: number, anchorMinute: number, days = WAKE_HORIZON_DAYS): Date[] {
   const out: Date[] = [];
@@ -119,6 +135,25 @@ function readState(file: string): WakeState | null {
   }
 }
 
+let syncWakeInFlight: Promise<boolean> | null = null;
+let lastPromptDeniedAtMs = 0;
+const PROMPT_RETRY_BACKOFF_MS = 6 * 60 * 60_000;
+
+/** Returns true when the saved pmset schedule is missing, mismatched, or within 2 days of expiring. */
+export function needsWarmupWakeSync(
+  enabled: boolean,
+  hour: number,
+  minute: number,
+  stateFile: string,
+  nowMs: number = Date.now()
+): boolean {
+  const state = readState(stateFile);
+  if (!enabled) return Boolean(state && state.dates.length > 0);
+  const anchor = `${hour}:${minute}`;
+  if (!state || state.anchor !== anchor) return true;
+  return state.until - nowMs <= 2 * 24 * 60 * 60_000;
+}
+
 /**
  * Syncs one-time macOS wake events (pmset schedule) with the 5h warm-up windows.
  * Shows a native administrator prompt, so with `force=false` it only runs when coverage
@@ -132,26 +167,32 @@ export function syncMacosWarmupWake(
   force: boolean
 ): Promise<boolean> {
   if (process.platform !== "darwin") return Promise.resolve(false);
+  if (syncWakeInFlight && !force) return syncWakeInFlight;
   const state = readState(stateFile);
   const anchor = `${hour}:${minute}`;
   const now = new Date();
 
   if (!enabled && !state) return Promise.resolve(true);
-  if (enabled && !force && state && state.anchor === anchor && state.until - now.getTime() > 2 * 24 * 60 * 60_000) {
+  if (!force && !needsWarmupWakeSync(enabled, hour, minute, stateFile, now.getTime())) {
     return Promise.resolve(true);
+  }
+  if (!force && lastPromptDeniedAtMs > 0 && now.getTime() - lastPromptDeniedAtMs < PROMPT_RETRY_BACKOFF_MS) {
+    return Promise.resolve(false);
   }
 
   const slots = enabled ? computeUpcomingSlots(now, hour, minute) : [];
   const dates = slots.map(formatPmsetDate);
   const script = buildWakeScript(state?.dates ?? [], dates);
   const osa = `do shell script "${script.replace(/"/g, '\\"')}" with administrator privileges`;
-  return new Promise((resolve) => {
+  const pending = new Promise<boolean>((resolve) => {
     execFile("osascript", ["-e", osa], (error) => {
       if (error) {
         console.warn("[warmup-wake] Failed to update pmset schedule:", error.message);
+        lastPromptDeniedAtMs = Date.now();
         resolve(false);
         return;
       }
+      lastPromptDeniedAtMs = 0;
       const until = slots.length ? slots[slots.length - 1].getTime() : 0;
       try {
         writeFileSync(stateFile, JSON.stringify({ dates, anchor, until } satisfies WakeState));
@@ -160,5 +201,10 @@ export function syncMacosWarmupWake(
       }
       resolve(true);
     });
+  }).finally(() => {
+    if (syncWakeInFlight === pending) syncWakeInFlight = null;
   });
+
+  syncWakeInFlight = pending;
+  return pending;
 }
