@@ -41,6 +41,7 @@ import {
   HOLD_AWAKE_LEAD_MS,
   needsWarmupWakeSync,
   resolveWarmupTarget,
+  shouldDeferAfterResetWarmup,
   shouldHoldAwakeForSlot,
   syncMacosWarmupWake
 } from "./core/warmup-wake";
@@ -621,11 +622,21 @@ function scheduleNextReset(): void {
 
   const nowMs = Date.now();
   const scheduledMs = Date.parse(next.date);
+  const inOfflineBackoff = resetRetryNotBeforeMs > nowMs;
   const targetMs = Math.max(scheduledMs, resetRetryNotBeforeMs);
   const remainingMs = targetMs - nowMs;
   const codexDue = next.accountIds.filter((id) => !id.startsWith("claude:"));
+  const willDeferWarmup =
+    dailyWarmupEnabled() &&
+    shouldDeferAfterResetWarmup(new Date(targetMs), settings.dailyWarmupHour, settings.dailyWarmupMinute).defer;
 
-  if (afterResetWarmupEnabled() && codexDue.length > 0 && remainingMs <= HOLD_AWAKE_LEAD_MS) {
+  if (
+    afterResetWarmupEnabled() &&
+    !willDeferWarmup &&
+    !inOfflineBackoff &&
+    codexDue.length > 0 &&
+    remainingMs <= HOLD_AWAKE_LEAD_MS
+  ) {
     acquireWarmupWakeLock("reset-lead");
   } else {
     releaseWarmupWakeLock("reset-lead");
@@ -658,16 +669,22 @@ function scheduleNextReset(): void {
       return;
     }
 
+    const deferWarmupNow =
+      dailyWarmupEnabled() &&
+      shouldDeferAfterResetWarmup(new Date(fireNow), settings.dailyWarmupHour, settings.dailyWarmupMinute).defer;
+
     resetCheckInProgress = true;
-    const holdLock = afterResetWarmupEnabled() && effectiveCodexIds.length > 0;
+    const holdLock = afterResetWarmupEnabled() && !deferWarmupNow && effectiveCodexIds.length > 0;
     if (holdLock) acquireWarmupWakeLock("reset-run");
     releaseWarmupWakeLock("reset-lead");
 
     try {
       if (effectiveCodexIds.length > 0) {
-        const netOk = await waitForNetworkReady({ timeoutMs: 20_000, shouldStop: () => isQuitting });
-        if (!netOk) {
-          logWarmupEvent(`reset-check: network unavailable for ${effectiveCodexIds.length} account(s), retrying in 60s`);
+        const net = await waitForNetworkReady({ timeoutMs: 25_000, shouldStop: () => isQuitting });
+        if (!net.ok) {
+          logWarmupEvent(
+            `reset-check: network unavailable (${net.lastError ?? "unknown"}) for ${effectiveCodexIds.length} account(s), retrying in 60s`
+          );
           resetRetryNotBeforeMs = Date.now() + RESET_REFRESH_RETRY_DELAY_MS;
           return;
         }
@@ -690,8 +707,8 @@ function scheduleNextReset(): void {
       }
     } finally {
       resetCheckInProgress = false;
-      if (holdLock) releaseWarmupWakeLock("reset-run");
       scheduleNextReset();
+      if (holdLock) releaseWarmupWakeLock("reset-run");
     }
   }, delay);
 }
@@ -700,9 +717,9 @@ async function runDailyWarmupSlot(targetMs: number): Promise<boolean> {
   const slotLabel = new Date(targetMs).toISOString();
   logWarmupEvent(`daily-slot start target=${slotLabel}`);
 
-  const netOk = await waitForNetworkReady({ timeoutMs: 25_000, shouldStop: () => isQuitting });
-  if (!netOk) {
-    logWarmupEvent(`daily-slot aborted: network unavailable`);
+  const net = await waitForNetworkReady({ timeoutMs: 45_000, shouldStop: () => isQuitting });
+  if (!net.ok) {
+    logWarmupEvent(`daily-slot aborted: network unavailable (${net.lastError ?? "unknown"})`);
     return false;
   }
 
@@ -860,9 +877,13 @@ function scheduleDailyWarmup(): void {
         }
       } finally {
         dailyWarmupInProgress = false;
-        releaseWarmupWakeLock("daily-run");
         scheduleNextReset();
+        // Re-schedule BEFORE releasing daily-run so a pending retry acquires daily-lead
+        // without dropping caffeinate to 0 and letting macOS enter Clamshell Sleep.
+        scheduleDailyWarmup();
+        releaseWarmupWakeLock("daily-run");
       }
+      return;
     }
     scheduleDailyWarmup();
   }, delay);
@@ -1254,6 +1275,21 @@ async function evaluateAfterResetWarmup(accountIds?: string[]): Promise<void> {
     filterIds: accountIds ?? null
   });
   if (eligibleIds.length === 0) return;
+
+  if (dailyWarmupEnabled()) {
+    const deferral = shouldDeferAfterResetWarmup(
+      new Date(),
+      settings.dailyWarmupHour,
+      settings.dailyWarmupMinute
+    );
+    if (deferral.defer) {
+      logWarmupEvent(
+        `after-reset deferred (${deferral.reason}) until ${deferral.nextSlot.toISOString()} for ${eligibleIds.length} account(s)`
+      );
+      return;
+    }
+  }
+
   acquireWarmupWakeLock("after-reset-warmup");
   try {
     await warmupAccountsWithJitter(eligibleIds, { maxAttempts: 3, verifyWindow: true });

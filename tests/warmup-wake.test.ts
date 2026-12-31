@@ -7,8 +7,10 @@ import {
   formatPmsetDate,
   mostRecentWarmupSlot,
   needsWarmupWakeSync,
+  nextDailyAnchor,
   nextWarmupSlot,
   resolveWarmupTarget,
+  shouldDeferAfterResetWarmup,
   shouldHoldAwakeForSlot
 } from "../electron/core/warmup-wake";
 import fs from "node:fs";
@@ -106,6 +108,33 @@ describe("warmup-wake", () => {
       expect(needsWarmupWakeSync(true, 6, 15, stateFile, nowMs)).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("defers after-reset warmups during the 5h pre-anchor quiet window so all accounts align at the morning anchor", () => {
+    const anchor = nextDailyAnchor(new Date(2026, 11, 31, 2, 15), 6, 15);
+    expect(anchor.getDate()).toBe(31);
+    expect(hm(anchor)).toBe("6:15");
+
+    // 02:15, 04:43, 05:23 are all within 5h before 06:15 -> MUST defer to 06:15.
+    for (const [h, m] of [[1, 16], [2, 15], [4, 43], [5, 23], [6, 14]] as const) {
+      const res = shouldDeferAfterResetWarmup(new Date(2026, 11, 31, h, m), 6, 15);
+      expect(res.defer).toBe(true);
+      expect(res.reason).toBe("pre-anchor-quiet");
+      expect(hm(res.nextSlot)).toBe("6:15");
+    }
+
+    // 10:21 is 54 min before 11:15 -> snaps to 11:15 instead of drifting all day.
+    const preSlot = shouldDeferAfterResetWarmup(new Date(2026, 11, 31, 10, 21), 6, 15);
+    expect(preSlot.defer).toBe(true);
+    expect(preSlot.reason).toBe("pre-slot-snap");
+    expect(hm(preSlot.nextSlot)).toBe("11:15");
+
+    // Mid-window daytime resets (>60 min before next slot and >5h before tomorrow's 06:15) run immediately.
+    for (const [h, m] of [[7, 30], [12, 16], [17, 10], [22, 30], [0, 30]] as const) {
+      const res = shouldDeferAfterResetWarmup(new Date(2026, 11, 31, h, m), 6, 15);
+      expect(res.defer).toBe(false);
+      expect(res.reason).toBeNull();
     }
   });
 });

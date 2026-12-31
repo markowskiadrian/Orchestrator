@@ -6,6 +6,7 @@ export const WAKE_LEAD_MS = 90_000;
 export const WAKE_HORIZON_DAYS = 7;
 export const CATCH_UP_GRACE_MS = 15 * 60_000;
 export const HOLD_AWAKE_LEAD_MS = WAKE_LEAD_MS + 30_000;
+export const PRE_SLOT_SNAP_MS = 60 * 60_000;
 export const POLL_FAST_THRESHOLD_MS = 5 * 60_000;
 export const POLL_FAST_INTERVAL_MS = 10_000;
 export const POLL_NORMAL_INTERVAL_MS = 60_000;
@@ -77,6 +78,48 @@ export function shouldHoldAwakeForSlot(
 ): boolean {
   const remaining = slot.getTime() - from.getTime();
   return remaining <= holdLeadMs;
+}
+
+/** Next occurrence of the daily anchor (first slot of the day) strictly after `from`. */
+export function nextDailyAnchor(from: Date, anchorHour: number, anchorMinute: number): Date {
+  const h = Math.min(23, Math.max(0, Math.floor(anchorHour)));
+  const m = Math.min(59, Math.max(0, Math.floor(anchorMinute)));
+  const today = new Date(from);
+  today.setHours(h, m, 0, 0);
+  if (today.getTime() > from.getTime()) return today;
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return tomorrow;
+}
+
+/**
+ * Returns true when an automatic `afterFiveHourReset` warmup should be deferred to the
+ * upcoming scheduled daily slot so accounts stay aligned to the user's 5h grid:
+ * 1. Inside the 5h pre-anchor quiet window `[nextDailyAnchor - 5h, nextDailyAnchor)` —
+ *    warming an account here makes it impossible for Codex to open a fresh 5h window at
+ *    the daily anchor (e.g. warming at 04:43 locks the account out of 06:15).
+ * 2. Within `preSlotSnapMs` (default 60 min) of any upcoming daily 5h slot so slightly
+ *    drifted accounts snap back onto the scheduled grid instead of drifting all day.
+ */
+export function shouldDeferAfterResetWarmup(
+  from: Date,
+  anchorHour: number,
+  anchorMinute: number,
+  preSlotSnapMs: number = PRE_SLOT_SNAP_MS
+): { defer: boolean; reason: "pre-anchor-quiet" | "pre-slot-snap" | null; nextSlot: Date } {
+  const anchor = nextDailyAnchor(from, anchorHour, anchorMinute);
+  const untilAnchor = anchor.getTime() - from.getTime();
+  if (untilAnchor > 0 && untilAnchor <= WINDOW_MS) {
+    return { defer: true, reason: "pre-anchor-quiet", nextSlot: anchor };
+  }
+
+  const nextSlot = nextWarmupSlot(from, anchorHour, anchorMinute);
+  const untilSlot = nextSlot.getTime() - from.getTime();
+  if (preSlotSnapMs > 0 && untilSlot > 0 && untilSlot <= preSlotSnapMs) {
+    return { defer: true, reason: "pre-slot-snap", nextSlot };
+  }
+
+  return { defer: false, reason: null, nextSlot };
 }
 
 /**

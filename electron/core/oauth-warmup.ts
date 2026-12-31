@@ -21,7 +21,7 @@ export interface WarmupResult {
 
 /**
  * Waits until outbound TCP connectivity to chatgpt.com:443 succeeds after a system wake.
- * Prevents immediate DNS/network failures while macOS Wi-Fi is still re-associating.
+ * Uses fast IPv4/IPv6 Happy Eyeballs fallback so DarkWake Wi-Fi hiccups don't burn the probe.
  */
 export async function waitForNetworkReady(options: {
   host?: string;
@@ -30,43 +30,50 @@ export async function waitForNetworkReady(options: {
   probeTimeoutMs?: number;
   retryDelayMs?: number;
   shouldStop?: () => boolean;
-} = {}): Promise<boolean> {
+} = {}): Promise<{ ok: boolean; lastError: string | null }> {
   const {
     host = "chatgpt.com",
     port = 443,
-    timeoutMs = 25_000,
-    probeTimeoutMs = 3_000,
+    timeoutMs = 45_000,
+    probeTimeoutMs = 5_000,
     retryDelayMs = 2_000,
     shouldStop
   } = options;
 
   const deadline = Date.now() + timeoutMs;
+  let lastError: string | null = null;
   while (Date.now() < deadline) {
-    if (shouldStop?.()) return false;
-    const ok = await probeTcp(host, port, probeTimeoutMs);
-    if (ok) return true;
+    if (shouldStop?.()) return { ok: false, lastError: "aborted" };
+    const probe = await probeTcp(host, port, probeTimeoutMs);
+    if (probe.ok) return { ok: true, lastError: null };
+    lastError = probe.error;
     const remaining = deadline - Date.now();
-    if (remaining <= 0 || shouldStop?.()) return false;
+    if (remaining <= 0 || shouldStop?.()) return { ok: false, lastError };
     await new Promise((resolve) => setTimeout(resolve, Math.min(retryDelayMs, remaining)));
   }
-  return false;
+  return { ok: false, lastError };
 }
 
-function probeTcp(host: string, port: number, timeoutMs: number): Promise<boolean> {
+function probeTcp(host: string, port: number, timeoutMs: number): Promise<{ ok: boolean; error: string | null }> {
   return new Promise((resolve) => {
     let settled = false;
-    const socket = net.createConnection({ host, port });
-    const finish = (ok: boolean) => {
+    const socket = net.createConnection({
+      host,
+      port,
+      autoSelectFamily: true,
+      autoSelectFamilyAttemptTimeout: 1_000
+    });
+    const finish = (ok: boolean, error: string | null) => {
       if (settled) return;
       settled = true;
       socket.removeAllListeners();
       try { socket.destroy(); } catch { /* ignore */ }
-      resolve(ok);
+      resolve({ ok, error });
     };
     socket.setTimeout(timeoutMs);
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
+    socket.once("connect", () => finish(true, null));
+    socket.once("timeout", () => finish(false, "ETIMEDOUT"));
+    socket.once("error", (err: NodeJS.ErrnoException) => finish(false, err.code || err.message || "error"));
   });
 }
 
